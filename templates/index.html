@@ -1,0 +1,853 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Series Sync Tool</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            background-color: #0f172a;
+            color: #e2e8f0;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+
+        .input-dark {
+            background-color: #1e293b;
+            border: 1px solid #334155;
+            color: white;
+        }
+
+        /* Custom Grid for Resizable Columns */
+        .match-grid {
+            display: grid;
+            grid-template-columns: 40px 100px 1.5fr 1.5fr 150px;
+            /* Default widths */
+            gap: 0.5rem;
+        }
+
+        /* Column Resizer Handle */
+        .col-resizer {
+            display: inline-block;
+            width: 4px;
+            height: 100%;
+            position: absolute;
+            right: 0;
+            top: 0;
+            cursor: col-resize;
+            z-index: 10;
+        }
+
+        .col-resizer:hover,
+        .col-resizer.resizing {
+            background-color: #3b82f6;
+            /* Blue */
+        }
+
+        .header-cell {
+            position: relative;
+            overflow: hidden;
+            display: flex;
+            align-items: center;
+        }
+    </style>
+</head>
+
+<body class="h-screen flex flex-col p-6 overflow-hidden">
+
+    <!-- Header -->
+    <div class="mb-6 flex justify-between items-center">
+        <h1 class="text-2xl font-bold text-blue-400">Series Sync Tool <span class="text-xs text-gray-500 ml-2">Web
+                Edition</span></h1>
+    </div>
+
+    <!-- Tabs -->
+    <div class="flex gap-4 mb-6 border-b border-slate-700">
+        <button onclick="switchTab('batch')" id="tabBatch"
+            class="px-4 py-2 text-blue-400 border-b-2 border-blue-400 font-semibold focus:outline-none transition-colors">
+            Batch Mode (Series)
+        </button>
+        <button onclick="switchTab('single')" id="tabSingle"
+            class="px-4 py-2 text-gray-400 border-b-2 border-transparent hover:text-gray-200 font-semibold focus:outline-none transition-colors">
+            Single File Mode
+        </button>
+    </div>
+
+    <!-- Batch Tab -->
+    <div id="batchTab" class="flex flex-col flex-1 min-h-0">
+        <!-- Inputs -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+            <div>
+                <label class="block text-sm font-medium mb-1 text-gray-400">Video Source Directory</label>
+                <div class="flex gap-2">
+                    <input type="text" id="videoDir"
+                        class="w-full p-2 rounded input-dark focus:outline-none focus:border-blue-500"
+                        placeholder="/path/to/videos">
+                    <button onclick="openBrowser('videoDir')"
+                        class="bg-slate-700 hover:bg-slate-600 px-3 rounded text-sm">Browse</button>
+                </div>
+            </div>
+            <div>
+                <label class="block text-sm font-medium mb-1 text-gray-400">Audio Source Directory</label>
+                <div class="flex gap-2">
+                    <input type="text" id="audioDir"
+                        class="w-full p-2 rounded input-dark focus:outline-none focus:border-blue-500"
+                        placeholder="/path/to/audio">
+                    <button onclick="openBrowser('audioDir')"
+                        class="bg-slate-700 hover:bg-slate-600 px-3 rounded text-sm">Browse</button>
+                </div>
+            </div>
+            <div>
+                <label class="block text-sm font-medium mb-1 text-gray-400">Output Directory</label>
+                <div class="flex gap-2">
+                    <input type="text" id="outDir"
+                        class="w-full p-2 rounded input-dark focus:outline-none focus:border-blue-500"
+                        placeholder="/path/to/output">
+                    <button onclick="openBrowser('outDir')"
+                        class="bg-slate-700 hover:bg-slate-600 px-3 rounded text-sm">Browse</button>
+                </div>
+            </div>
+            <div>
+                <label class="block text-sm font-medium mb-1 text-gray-400">Series Name / Prefix
+                    (Optional)</label>
+                <input type="text" id="seriesName"
+                    class="w-full p-2 rounded input-dark focus:outline-none focus:border-blue-500"
+                    placeholder="e.g. My Series">
+            </div>
+        </div>
+
+        <!-- Progress Bar -->
+        <div id="progressContainer" class="hidden mb-4">
+            <div class="flex justify-between items-center mb-1 text-xs font-semibold">
+                <span class="text-blue-300 animate-pulse">Processing...</span>
+                <span id="progressText" class="text-white">0%</span>
+            </div>
+            <div class="bg-slate-700 rounded-full h-1.5 overflow-hidden border border-slate-600">
+                <div id="progressBar"
+                    class="bg-blue-500 h-full w-0 transition-all duration-300 ease-out shadow-[0_0_10px_rgba(59,130,246,0.5)]">
+                </div>
+            </div>
+        </div>
+
+        <!-- Controls -->
+        <div class="flex gap-4 mb-4 items-center">
+            <button onclick="scanMatches()" id="btnScan"
+                class="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded font-semibold transition">
+                Scan Matches
+            </button>
+            <button onclick="startSync()" id="btnSync"
+                class="bg-green-600 hover:bg-green-700 text-white px-6 py-2 rounded font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed"
+                disabled>
+                Start Sync
+            </button>
+            <label class="flex items-center gap-2 cursor-pointer select-none text-gray-400 hover:text-white transition">
+                <input type="checkbox" id="overwriteChk"
+                    class="rounded bg-slate-700 border-slate-600 text-blue-500 focus:ring-offset-slate-900">
+                <span>Overwrite existing files</span>
+            </label>
+        </div>
+
+        <!-- Main Content: Table & Logs -->
+        <div class="flex-1 flex min-h-0" id="mainContainer">
+
+            <!-- Table (Flex Grow) -->
+            <div class="flex-1 bg-slate-800 rounded-lg border border-slate-700 flex flex-col min-w-[200px]">
+                <!-- Header -->
+                <div id="tableHeader"
+                    class="p-3 border-b border-slate-700 font-bold bg-slate-900 rounded-t-lg match-grid text-sm">
+                    <!-- Checkbox (Fixed 40px) -->
+                    <div class="header-cell justify-center">
+                        <input type="checkbox" checked onclick="toggleAll(this)">
+                    </div>
+
+                    <!-- Tag -->
+                    <div class="header-cell">
+                        Tag
+                        <div class="col-resizer" onmousedown="startResizeCol(event, 1)"></div>
+                    </div>
+
+                    <!-- Video -->
+                    <div class="header-cell">
+                        Video File
+                        <div class="col-resizer" onmousedown="startResizeCol(event, 2)"></div>
+                    </div>
+
+                    <!-- Audio -->
+                    <div class="header-cell">
+                        Audio File
+                        <div class="col-resizer" onmousedown="startResizeCol(event, 3)"></div>
+                    </div>
+
+                    <!-- Status -->
+                    <div class="header-cell">
+                        Status
+                        <div class="col-resizer" onmousedown="startResizeCol(event, 4)"></div>
+                    </div>
+                </div>
+
+                <div id="matchesList" class="overflow-y-auto flex-1 p-2 space-y-1">
+                    <div class="text-center text-gray-500 mt-10 italic">No matches scanned yet...</div>
+                </div>
+            </div>
+
+            <!-- Resizer Handle (Panel) -->
+            <div id="resizer"
+                class="w-2 cursor-col-resize hover:bg-blue-500/50 bg-transparent transition-colors flex items-center justify-center group flex-none">
+                <div class="w-0.5 h-8 bg-slate-600 group-hover:bg-blue-400 rounded"></div>
+            </div>
+
+            <!-- Logs (Resizable width) -->
+            <div id="logPanel" class="bg-black rounded-lg border border-slate-700 flex flex-col font-mono text-xs"
+                style="width: 33%;">
+                <div class="p-2 bg-slate-900 border-b border-slate-700 text-gray-400 font-bold">Log Console
+                </div>
+                <div id="logConsole" class="flex-1 overflow-y-auto p-2 text-green-400 whitespace-pre-wrap">
+                </div>
+            </div>
+        </div>
+    </div>
+    <!-- End Batch Tab -->
+
+    <!-- Single Tab -->
+    <div id="singleTab" class="hidden flex-col flex-1 min-h-0">
+        <div class="grid grid-cols-1 gap-6 max-w-3xl mx-auto w-full mt-10">
+
+            <div class="bg-slate-800 p-6 rounded-lg border border-slate-700">
+                <h3 class="text-lg font-bold text-blue-400 mb-4 border-b border-slate-700 pb-2">1. Select Inputs
+                </h3>
+
+                <div class="mb-4">
+                    <label class="block text-sm font-medium mb-1 text-gray-400">Video Source File</label>
+                    <div class="flex gap-2">
+                        <input type="text" id="singleVideoFile"
+                            class="w-full p-2 rounded input-dark focus:outline-none focus:border-blue-500"
+                            placeholder="/path/to/video.mp4">
+                        <button onclick="openBrowser('singleVideoFile', true)"
+                            class="bg-slate-700 hover:bg-slate-600 px-3 rounded text-sm">Browse</button>
+                    </div>
+                </div>
+
+                <div class="mb-4">
+                    <label class="block text-sm font-medium mb-1 text-gray-400">Audio Source File</label>
+                    <div class="flex gap-2">
+                        <input type="text" id="singleAudioFile"
+                            class="w-full p-2 rounded input-dark focus:outline-none focus:border-blue-500"
+                            placeholder="/path/to/audio.m4a">
+                        <button onclick="openBrowser('singleAudioFile', true)"
+                            class="bg-slate-700 hover:bg-slate-600 px-3 rounded text-sm">Browse</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-slate-800 p-6 rounded-lg border border-slate-700">
+                <h3 class="text-lg font-bold text-blue-400 mb-4 border-b border-slate-700 pb-2">2. Output
+                    Settings</h3>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                    <div>
+                        <label class="block text-sm font-medium mb-1 text-gray-400">Output Directory</label>
+                        <div class="flex gap-2">
+                            <input type="text" id="singleOutDir"
+                                class="w-full p-2 rounded input-dark focus:outline-none focus:border-blue-500"
+                                placeholder="/path/to/save">
+                            <button onclick="openBrowser('singleOutDir')"
+                                class="bg-slate-700 hover:bg-slate-600 px-3 rounded text-sm">Browse</button>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium mb-1 text-gray-400">Output Filename</label>
+                        <input type="text" id="singleOutName"
+                            class="w-full p-2 rounded input-dark focus:outline-none focus:border-blue-500"
+                            placeholder="output.mp4">
+                    </div>
+                </div>
+
+                <div class="flex items-center gap-2 mb-4">
+                    <input type="checkbox" id="singleOverwrite"
+                        class="rounded bg-slate-700 border-slate-600 text-blue-500 focus:ring-offset-slate-900">
+                    <label for="singleOverwrite" class="text-sm text-gray-400 select-none cursor-pointer">Overwrite if
+                        exists</label>
+                </div>
+
+                <button onclick="startSingleSync()"
+                    class="w-full bg-green-600 hover:bg-green-700 text-white py-3 rounded font-bold text-lg transition shadow-lg">
+                    Sync File
+                </button>
+            </div>
+
+            <!-- Single Log -->
+            <div class="bg-black rounded-lg border border-slate-700 flex flex-col font-mono text-xs h-40">
+                <div class="p-2 bg-slate-900 border-b border-slate-700 text-gray-400 font-bold">Single Mode Log
+                </div>
+                <div id="singleLogConsole" class="flex-1 overflow-y-auto p-2 text-green-400 whitespace-pre-wrap">
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Browser Modal -->
+    <div id="browserModal" class="fixed inset-0 bg-black/50 hidden flex items-center justify-center z-50">
+        <div class="bg-slate-800 rounded-lg border border-slate-700 w-3/4 max-w-2xl flex flex-col max-h-[80vh]">
+            <div class="p-4 border-b border-slate-700 flex justify-between items-center bg-slate-900 rounded-t-lg">
+                <h3 class="font-bold text-lg">Select Directory</h3>
+                <button onclick="closeBrowser()" class="text-gray-400 hover:text-white">&times;</button>
+            </div>
+            <div class="p-4 border-b border-slate-700 bg-slate-800">
+                <div class="flex gap-2">
+                    <button onclick="goUp()" class="bg-slate-700 hover:bg-slate-600 px-3 py-1 rounded">⬆
+                        Up</button>
+                    <input type="text" id="browserPath" class="flex-1 p-1 rounded input-dark text-sm bg-slate-900"
+                        readonly>
+                </div>
+            </div>
+            <div id="folderList" class="p-4 overflow-y-auto flex-1 grid grid-cols-2 md:grid-cols-3 gap-2">
+                <!-- Folders go here -->
+            </div>
+            <div class="p-4 border-t border-slate-700 bg-slate-900 flex justify-end gap-2 rounded-b-lg">
+                <button onclick="closeBrowser()" class="px-4 py-2 text-gray-400 hover:text-white">Cancel</button>
+                <button onclick="selectCurrentDir()"
+                    class="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded">Select This
+                    Folder</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let currentMatches = [];
+        let browserTargetId = null;
+        let browserIncludeFiles = false;
+        let browserCurrentPath = "";
+
+        // --- Tabs ---
+        function switchTab(tab) {
+            const batchTab = document.getElementById('batchTab');
+            const singleTab = document.getElementById('singleTab');
+            const btnBatch = document.getElementById('tabBatch');
+            const btnSingle = document.getElementById('tabSingle');
+
+            if (tab === 'batch') {
+                batchTab.classList.remove('hidden');
+                batchTab.classList.add('flex');
+                singleTab.classList.add('hidden');
+                singleTab.classList.remove('flex');
+
+                btnBatch.className = "px-4 py-2 text-blue-400 border-b-2 border-blue-400 font-semibold focus:outline-none transition-colors";
+                btnSingle.className = "px-4 py-2 text-gray-400 border-b-2 border-transparent hover:text-gray-200 font-semibold focus:outline-none transition-colors";
+            } else {
+                batchTab.classList.add('hidden');
+                batchTab.classList.remove('flex');
+                singleTab.classList.remove('hidden');
+                singleTab.classList.add('flex');
+
+                btnSingle.className = "px-4 py-2 text-blue-400 border-b-2 border-blue-400 font-semibold focus:outline-none transition-colors";
+                btnBatch.className = "px-4 py-2 text-gray-400 border-b-2 border-transparent hover:text-gray-200 font-semibold focus:outline-none transition-colors";
+            }
+        }
+
+        // --- File Browser Logic ---
+        function openBrowser(targetId, includeFiles = false) {
+            browserTargetId = targetId;
+            browserIncludeFiles = includeFiles;
+            const currentVal = document.getElementById(targetId).value;
+            document.getElementById('browserModal').classList.remove('hidden');
+
+            // If currentVal is a file, verify parent dir? 
+            // loadDir handles cleaning
+            loadDir(currentVal || "");
+        }
+
+        function closeBrowser() {
+            document.getElementById('browserModal').classList.add('hidden');
+        }
+
+        async function loadDir(path) {
+            try {
+                const res = await fetch('/api/browse', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        path: path,
+                        include_files: browserIncludeFiles
+                    })
+                });
+                const data = await res.json();
+
+                if (data.error) {
+                    alert("Error: " + data.error);
+                    return;
+                }
+
+                browserCurrentPath = data.current;
+                document.getElementById('browserPath').value = data.current;
+
+                const list = document.getElementById('folderList');
+                list.innerHTML = '';
+
+                // Render Folders
+                data.folders.forEach(f => {
+                    const btn = document.createElement('button');
+                    btn.className = "text-left px-3 py-2 rounded hover:bg-slate-700 truncate text-sm flex items-center gap-2";
+                    btn.innerHTML = `<span class="text-yellow-500">📁</span> ${f}`;
+                    btn.onclick = () => loadDir(data.current + (data.current.endsWith('/') ? '' : '/') + f);
+                    list.appendChild(btn);
+                });
+
+                // Render Files (if requested)
+                if (browserIncludeFiles && data.files) {
+                    data.files.forEach(f => {
+                        const btn = document.createElement('button');
+                        btn.className = "text-left px-3 py-2 rounded hover:bg-slate-700 truncate text-sm flex items-center gap-2 border border-transparent hover:border-slate-500";
+                        btn.innerHTML = `<span class="text-gray-400">📄</span> ${f}`;
+                        btn.onclick = () => selectFile(f);
+                        list.appendChild(btn);
+                    });
+                }
+
+                // Go Up Logic
+                window.parentPath = data.parent;
+
+            } catch (e) { console.error(e); }
+        }
+
+        function selectFile(filename) {
+            const fullPath = browserCurrentPath + (browserCurrentPath.endsWith('/') ? '' : '/') + filename;
+            if (browserTargetId) {
+                document.getElementById(browserTargetId).value = fullPath;
+            }
+            closeBrowser();
+        }
+
+        function goUp() {
+            if (window.parentPath) loadDir(window.parentPath);
+        }
+
+        function selectCurrentDir() {
+            if (browserTargetId) {
+                document.getElementById(browserTargetId).value = browserCurrentPath;
+            }
+            closeBrowser();
+        }
+
+        // --- Main Logic ---
+
+        // Helper for logging
+        function log(msg, target = 'logConsole') {
+            const consoleEl = document.getElementById(target);
+            const div = document.createElement('div');
+            const time = new Date().toLocaleTimeString();
+            div.textContent = `[${time}] ${msg}`;
+            consoleEl.appendChild(div);
+            consoleEl.scrollTop = consoleEl.scrollHeight;
+        }
+
+        async function scanMatches() {
+            const vid = document.getElementById('videoDir').value;
+            const aud = document.getElementById('audioDir').value;
+            const out = document.getElementById('outDir').value;
+            const series = document.getElementById('seriesName').value;
+
+            if (!vid || !aud) {
+                log("Please enter input directories.");
+                return;
+            }
+
+            log("Scanning...");
+            document.getElementById('btnScan').disabled = true;
+
+            try {
+                const res = await fetch('/api/scan', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        video_dir: vid,
+                        audio_dir: aud,
+                        out_dir: out,
+                        series_name: series
+                    })
+                });
+                const data = await res.json();
+
+                if (data.error) {
+                    log("Error: " + data.error);
+                } else {
+                    currentMatches = data.matches;
+                    renderMatches();
+                    log(`Found ${currentMatches.length} matches.`);
+                    document.getElementById('btnSync').disabled = currentMatches.length === 0;
+                }
+            } catch (e) {
+                log("Error scanning: " + e);
+            }
+            document.getElementById('btnScan').disabled = false;
+        }
+
+        function renderMatches() {
+            const list = document.getElementById('matchesList');
+            list.innerHTML = '';
+
+            if (currentMatches.length === 0) {
+                list.innerHTML = '<div class="text-center text-gray-500 mt-10 italic">No matches found.</div>';
+                return;
+            }
+
+            currentMatches.forEach((m, idx) => {
+                const row = document.createElement('div');
+                row.className = "match-grid text-sm p-2 hover:bg-slate-700 rounded items-center border-b border-slate-700/50";
+                row.id = `row-${m.tag}`;
+
+                let originalStatusText = "Pending";
+                let originalStatusClass = "text-gray-500";
+
+                if (m.exists) {
+                    originalStatusText = "Pending (Exists)";
+                    originalStatusClass = "text-orange-400";
+                }
+
+                // Auto-unselect if exists
+                const isChecked = !m.exists;
+
+                let displayStatus = isChecked ? originalStatusText : "Skipped";
+                let displayClass = isChecked ? originalStatusClass : "text-slate-600";
+
+                if (!isChecked) {
+                    row.classList.add("opacity-50");
+                }
+
+                row.innerHTML = `
+                    <div class="text-center">
+                        <input type="checkbox" class="match-chk" data-idx="${idx}" ${isChecked ? 'checked' : ''} onchange="updateRowState('${m.tag}', this.checked)">
+                    </div>
+                    <div class="font-mono text-blue-300 overflow-hidden text-ellipsis whitespace-nowrap">${m.tag}</div>
+                    <div class="truncate text-gray-400" title="${m.video_file}">${m.video_file}</div>
+                    <div class="truncate text-gray-400" title="${m.audio_file}">${m.audio_file}</div>
+                    <div class="font-semibold ${displayClass} status-cell overflow-hidden text-ellipsis whitespace-nowrap" data-original-text="${originalStatusText}" data-original-class="${originalStatusClass}">${displayStatus}</div>
+                `;
+                list.appendChild(row);
+            });
+        }
+
+        function updateRowState(tag, checked) {
+            const row = document.getElementById(`row-${tag}`);
+            const cell = row.querySelector('.status-cell');
+            if (!checked) {
+                cell.textContent = "Skipped";
+                cell.className = "font-semibold text-slate-600 status-cell overflow-hidden text-ellipsis whitespace-nowrap";
+                row.classList.add("opacity-50");
+            } else {
+                // Restore original state if available, effectively "Pending" or "Pending (Exists)"
+                // We'll read from data attributes or just re-calculate
+                const origText = cell.getAttribute('data-original-text') || "Pending";
+                const origClass = cell.getAttribute('data-original-class') || "text-gray-500";
+
+                cell.textContent = origText;
+                cell.className = `font-semibold ${origClass} status-cell overflow-hidden text-ellipsis whitespace-nowrap`;
+                row.classList.remove("opacity-50");
+            }
+        }
+
+        async function startSync() {
+            const video_dir = document.getElementById('videoDir').value;
+            const audio_dir = document.getElementById('audioDir').value;
+            const out_dir = document.getElementById('outDir').value;
+            const series_name = document.getElementById('seriesName').value;
+            const overwrite = document.getElementById('overwriteChk').checked;
+
+            if (!out_dir) {
+                log("Please set Output Directory.");
+                return;
+            }
+
+            // Filter selected items
+            const checkboxes = document.querySelectorAll('.match-chk:checked');
+            const itemsToSync = Array.from(checkboxes).map(cb => currentMatches[cb.dataset.idx]);
+
+            if (itemsToSync.length === 0) {
+                log("No items selected.");
+                return;
+            }
+
+            log(`Starting sync for ${itemsToSync.length} items...`);
+            document.getElementById('btnSync').disabled = true;
+            document.getElementById('btnScan').disabled = true;
+            document.querySelectorAll('input[type="checkbox"]').forEach(el => el.disabled = true);
+
+            // Init Progress
+            const progressContainer = document.getElementById('progressContainer');
+            const progressBar = document.getElementById('progressBar');
+            const progressText = document.getElementById('progressText');
+
+            progressContainer.classList.remove('hidden');
+            progressBar.style.width = '0%';
+            progressText.textContent = '0%';
+
+            let completedCount = 0;
+            const totalCount = itemsToSync.length;
+
+            const payload = {
+                video_dir, audio_dir, out_dir, series_name, overwrite,
+                items: itemsToSync
+            };
+
+            try {
+                const response = await fetch('/api/sync', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+
+                    const chunk = decoder.decode(value);
+                    const lines = chunk.split('\n');
+
+                    for (const line of lines) {
+                        if (!line.trim()) continue;
+
+                        if (line.startsWith("STATUS: ")) {
+                            const jsonStr = line.substring(8);
+                            try {
+                                const statusData = JSON.parse(jsonStr);
+                                updateStatus(statusData);
+
+                                // Update Progress if status indicates completion
+                                // "Done...", "Failed...", "Skipped..."
+                                if (statusData.status.startsWith("Done") ||
+                                    statusData.status.startsWith("Failed") ||
+                                    statusData.status.startsWith("Skipped")) {
+
+                                    completedCount++;
+                                    let pct = Math.round((completedCount / totalCount) * 100);
+                                    if (pct > 100) pct = 100; // safety
+                                    progressBar.style.width = pct + '%';
+                                    progressText.textContent = pct + '%';
+                                }
+                            } catch (e) { console.error(e); }
+                        } else if (line.startsWith("LOG: ")) {
+                            log(line.substring(5));
+                        } else {
+                            log(line);
+                        }
+                    }
+                }
+            } catch (e) {
+                log("Error during sync: " + e);
+            } finally {
+                log("Done.");
+                document.getElementById('btnSync').disabled = false;
+                document.getElementById('btnScan').disabled = false;
+                document.querySelectorAll('input[type="checkbox"]').forEach(el => el.disabled = false);
+
+                // Finish progress bar visual
+                progressBar.style.width = '100%';
+                progressText.textContent = '100%';
+
+                setTimeout(() => {
+                    progressContainer.classList.add('hidden');
+                    progressBar.style.width = '0%';
+                    progressText.textContent = '0%';
+                }, 3000);
+            }
+        }
+
+        async function startSingleSync() {
+            const vFile = document.getElementById('singleVideoFile').value;
+            const aFile = document.getElementById('singleAudioFile').value;
+            const oDir = document.getElementById('singleOutDir').value;
+            const oName = document.getElementById('singleOutName').value;
+            const overwrite = document.getElementById('singleOverwrite').checked;
+
+            if (!vFile || !aFile || !oDir || !oName) {
+                log("Please select all inputs and specify output directory & filename.", 'singleLogConsole');
+                return;
+            }
+
+            // Simple join logic - handle trailing slash
+            let fullPath = oDir.trim();
+            if (!fullPath.endsWith('/') && !fullPath.endsWith('\\')) {
+                fullPath += '/';
+            }
+            fullPath += oName.trim();
+
+            log(`Starting Single Sync...`, 'singleLogConsole');
+            log(`Video: ${vFile}`, 'singleLogConsole');
+            log(`Audio: ${aFile}`, 'singleLogConsole');
+            log(`Output: ${fullPath}`, 'singleLogConsole');
+
+            // Construct payload
+            const payload = {
+                video_dir: "",
+                audio_dir: "",
+                out_dir: "",
+                series_name: "Single_Job",
+                overwrite: overwrite,
+                items: [{
+                    tag: "Single",
+                    video_file: vFile,
+                    audio_file: aFile,
+                    output_path: fullPath
+                }]
+            };
+
+            try {
+                const response = await fetch('/api/sync', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+
+                    const chunk = decoder.decode(value);
+                    const lines = chunk.split('\n');
+
+                    for (const line of lines) {
+                        if (!line.trim()) continue;
+                        if (line.startsWith("LOG: ")) {
+                            log(line.substring(5), 'singleLogConsole');
+                        } else if (line.startsWith("STATUS: ")) {
+                            const jsonStr = line.substring(8);
+                            try {
+                                const d = JSON.parse(jsonStr);
+                                log(`STATUS: ${d.status}`, 'singleLogConsole');
+                            } catch (e) { }
+                        }
+                    }
+                }
+            } catch (e) {
+                log("Error: " + e, 'singleLogConsole');
+            }
+            log("Job Finished.", 'singleLogConsole');
+        }
+
+        function updateStatus(data) {
+            const row = document.getElementById(`row-${data.tag}`);
+            if (row) {
+                const cell = row.querySelector('.status-cell');
+                cell.textContent = data.status;
+
+                // Color mapping
+                if (data.color === 'yellow') cell.className = "font-semibold text-yellow-500 status-cell overflow-hidden text-ellipsis whitespace-nowrap";
+                if (data.color === 'green') cell.className = "font-semibold text-green-400 status-cell overflow-hidden text-ellipsis whitespace-nowrap";
+                if (data.color === 'red') cell.className = "font-semibold text-red-400 status-cell overflow-hidden text-ellipsis whitespace-nowrap";
+                if (data.color === 'gray') cell.className = "font-semibold text-slate-500 status-cell overflow-hidden text-ellipsis whitespace-nowrap";
+            }
+        }
+
+
+
+        function toggleAll(source) {
+            document.querySelectorAll('.match-chk').forEach(cb => {
+                cb.checked = source.checked;
+                // Trigger change event manually to update status
+                updateRowState(currentMatches[cb.dataset.idx].tag, cb.checked);
+            });
+        }
+
+        // --- Panel Resizer Logic ---
+        function initPanelResizer() {
+            const resizer = document.getElementById('resizer');
+            const logPanel = document.getElementById('logPanel');
+            const container = document.getElementById('mainContainer');
+
+            resizer.addEventListener('mousedown', function (e) {
+                e.preventDefault();
+                document.addEventListener('mousemove', resize);
+                document.addEventListener('mouseup', stopResize);
+                document.body.style.cursor = 'col-resize';
+            });
+
+            function resize(e) {
+                // Calculate new width for Log Panel
+                // We want to set width based on distance from RIGHT edge
+                const containerRect = container.getBoundingClientRect();
+                const newLogWidth = containerRect.right - e.clientX;
+
+                // Constraints (min 100px, max 80% of container)
+                if (newLogWidth > 100 && newLogWidth < containerRect.width - 200) {
+                    logPanel.style.width = newLogWidth + 'px';
+                }
+            }
+
+            function stopResize() {
+                document.removeEventListener('mousemove', resize);
+                document.removeEventListener('mouseup', stopResize);
+                document.body.style.cursor = 'default';
+            }
+        }
+
+        initPanelResizer();
+
+        // --- Column Resizer Logic ---
+        let currentHeaderCol = -1;
+        let startX = 0;
+        let startWidth = 0;
+
+        // Default widths: 40px, 100px, 1.5fr, 1.5fr, 100px
+        // We'll convert to pixels on first drag for precision or use px defaults
+
+        function startResizeCol(e, colIndex) {
+            e.preventDefault();
+            e.stopPropagation(); // Prevent panel resizer from activating
+            currentHeaderCol = colIndex;
+            startX = e.clientX;
+
+            // Get current computed columns
+            const header = document.getElementById('tableHeader');
+            const computerStyle = window.getComputedStyle(header);
+            const cols = computerStyle.gridTemplateColumns.split(' ');
+
+            // The colIndex corresponds to the array index (0-based)
+            startWidth = parseFloat(cols[colIndex]);
+
+            document.addEventListener('mousemove', resizeCol);
+            document.addEventListener('mouseup', stopResizeCol);
+            document.body.style.cursor = 'col-resize';
+        }
+
+        function resizeCol(e) {
+            const diff = e.clientX - startX;
+            const newW = Math.max(50, startWidth + diff); // Min width 50px
+
+            // Update the CSS rule for .match-grid
+            const header = document.getElementById('tableHeader');
+            const cols = window.getComputedStyle(header).gridTemplateColumns.split(' ');
+
+            cols[currentHeaderCol] = newW + "px";
+
+            const newTemplate = cols.join(" ");
+
+            updateGridStyle(newTemplate);
+        }
+
+        function stopResizeCol() {
+            document.removeEventListener('mousemove', resizeCol);
+            document.removeEventListener('mouseup', stopResizeCol);
+            document.body.style.cursor = 'default';
+            currentHeaderCol = -1;
+        }
+
+        function updateGridStyle(template) {
+            // Look for our dynamic style tag
+            let styleEl = document.getElementById('dynamic-grid-style');
+            if (!styleEl) {
+                styleEl = document.createElement('style');
+                styleEl.id = 'dynamic-grid-style';
+                document.head.appendChild(styleEl);
+            }
+            styleEl.innerHTML = `.match-grid { grid-template-columns: ${template} !important; }`;
+        }
+    </script>
+</body>
+
+</html>
