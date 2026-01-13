@@ -136,10 +136,14 @@
                 class="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded font-semibold transition">
                 Scan Matches
             </button>
-            <button onclick="startSync()" id="btnSync"
+            <button id="btnSync" onclick="startSync()"
                 class="bg-green-600 hover:bg-green-700 text-white px-6 py-2 rounded font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed"
                 disabled>
                 Start Sync
+            </button>
+            <button id="btnCancel" onclick="cancelSync()"
+                class="hidden bg-red-600 hover:bg-red-700 text-white px-6 py-2 rounded font-semibold transition ml-2">
+                Cancel Sync
             </button>
             <label class="flex items-center gap-2 cursor-pointer select-none text-gray-400 hover:text-white transition">
                 <input type="checkbox" id="overwriteChk"
@@ -270,10 +274,16 @@
                         exists</label>
                 </div>
 
-                <button onclick="startSingleSync()"
-                    class="w-full bg-green-600 hover:bg-green-700 text-white py-3 rounded font-bold text-lg transition shadow-lg">
-                    Sync File
-                </button>
+                <div class="flex gap-2">
+                    <button id="btnSingleSync" onclick="startSingleSync()"
+                        class="flex-1 bg-green-600 hover:bg-green-700 text-white py-3 rounded font-bold text-lg transition shadow-lg">
+                        Sync File
+                    </button>
+                    <button id="btnSingleCancel" onclick="cancelSync()"
+                        class="hidden bg-red-600 hover:bg-red-700 text-white py-3 px-6 rounded font-bold text-lg transition shadow-lg">
+                        Cancel
+                    </button>
+                </div>
             </div>
 
             <!-- Single Log -->
@@ -570,6 +580,7 @@
             log(`Starting sync for ${itemsToSync.length} items...`);
             document.getElementById('btnSync').disabled = true;
             document.getElementById('btnScan').disabled = true;
+            document.getElementById('btnCancel').classList.remove('hidden');
             document.querySelectorAll('input[type="checkbox"]').forEach(el => el.disabled = true);
 
             // Init Progress
@@ -638,9 +649,10 @@
             } catch (e) {
                 log("Error during sync: " + e);
             } finally {
-                log("Done.");
+                log("Batch job finished.");
                 document.getElementById('btnSync').disabled = false;
                 document.getElementById('btnScan').disabled = false;
+                document.getElementById('btnCancel').classList.add('hidden');
                 document.querySelectorAll('input[type="checkbox"]').forEach(el => el.disabled = false);
 
                 // Finish progress bar visual
@@ -678,6 +690,9 @@
             log(`Video: ${vFile}`, 'singleLogConsole');
             log(`Audio: ${aFile}`, 'singleLogConsole');
             log(`Output: ${fullPath}`, 'singleLogConsole');
+
+            document.getElementById('btnSingleSync').disabled = true;
+            document.getElementById('btnSingleCancel').classList.remove('hidden');
 
             // Construct payload
             const payload = {
@@ -726,8 +741,23 @@
                 }
             } catch (e) {
                 log("Error: " + e, 'singleLogConsole');
+            } finally {
+                document.getElementById('btnSingleSync').disabled = false;
+                document.getElementById('btnSingleCancel').classList.add('hidden');
+                log("Job Finished.", 'singleLogConsole');
             }
-            log("Job Finished.", 'singleLogConsole');
+        }
+
+
+        async function cancelSync() {
+            try {
+                const res = await fetch('/api/cancel', { method: 'POST' });
+                const data = await res.json();
+                log("Cancellation signal sent: " + data.message);
+                log("Cancellation signal sent: " + data.message, 'singleLogConsole');
+            } catch (e) {
+                log("Error sending cancellation: " + e);
+            }
         }
 
         function updateStatus(data) {

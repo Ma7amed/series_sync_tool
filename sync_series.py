@@ -165,9 +165,13 @@ class SeriesScanner:
 class SyncProcessor:
     """Handles the synchronization logic."""
 
-    def __init__(self, logger_func=None):
-        """logger_func: callback(str) for logging messages."""
+    def __init__(self, logger_func=None, cancel_event=None):
+        """
+        logger_func: callback(str) for logging messages.
+        cancel_event: threading.Event to check for cancellation.
+        """
         self.logger_func = logger_func
+        self.cancel_event = cancel_event
 
     def log(self, msg: str = ""):
         if self.logger_func:
@@ -286,7 +290,43 @@ class SyncProcessor:
 
             # Run
             self.log(f"Executing ffmpeg...")
-            subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            
+            # Use Popen to allow cancellation
+            import time
+            try:
+                proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                
+                while proc.poll() is None:
+                    # Check for cancellation
+                    if self.cancel_event and self.cancel_event.is_set():
+                        self.log("!!! Cancellation requested. Terminating FFmpeg...")
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                        
+                        # Clean up partial file
+                        if out_path.exists():
+                            try:
+                                out_path.unlink()
+                                self.log("Deleted partial/cancelled output file.")
+                            except Exception as cleanup_err:
+                                self.log(f"Warning: Could not delete partial file: {cleanup_err}")
+                        
+                        return "Cancelled"
+                    
+                    time.sleep(0.5)
+
+                if proc.returncode != 0:
+                    stderr_data = proc.stderr.read().decode() if proc.stderr else "Unknown error"
+                    self.log(f"FFmpeg Error (code {proc.returncode}): {stderr_data}")
+                    return f"Failed: FFmpeg Error"
+
+            except Exception as e:
+                self.log(f"Error executing FFmpeg: {e}")
+                return f"Failed: {str(e)}"
+
             self.log("Success.")
             return f"Done ({action_desc})"
 

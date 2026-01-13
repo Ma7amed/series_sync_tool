@@ -17,6 +17,9 @@ from sync_series import SeriesScanner, SyncProcessor
 app = FastAPI()
 templates = Jinja2Templates(directory="templates")
 
+# Global cancellation event
+cancel_event = threading.Event()
+
 # Models
 class ScanRequest(BaseModel):
     video_dir: str
@@ -141,7 +144,10 @@ async def start_sync_stream(req: SyncRequest):
             if req.out_dir:
                 Path(req.out_dir).mkdir(parents=True, exist_ok=True)
             
-            processor = SyncProcessor(logger_func=logger)
+            # Clear any previous cancellation
+            cancel_event.clear()
+            
+            processor = SyncProcessor(logger_func=logger, cancel_event=cancel_event)
             
             logger("Starting Processing...")
             if not req.overwrite:
@@ -164,7 +170,17 @@ async def start_sync_stream(req: SyncRequest):
                     out_path = Path(req.out_dir) / f"{stem}.mp4"
                 
                 try:
+                    # Check for cancellation before processing each item
+                    if cancel_event.is_set():
+                        logger("Sync job aborted by user.")
+                        break
+
                     res_str = processor.process_pair(tag, vid_path, aud_path, out_path, overwrite=req.overwrite)
+                    
+                    if res_str == "Cancelled":
+                        logger(f"Item {tag} was cancelled.")
+                        status_update(tag, "Cancelled", "gray")
+                        break # Stop the entire batch
                     if res_str.startswith("Done"):
                         status_update(tag, res_str, "green")
                     elif res_str.startswith("Skipped"):
@@ -194,6 +210,11 @@ async def start_sync_stream(req: SyncRequest):
             yield msg + "\n"
     
     return StreamingResponse(event_generator(), media_type="text/plain")
+
+@app.post("/api/cancel")
+async def cancel_sync():
+    cancel_event.set()
+    return {"message": "Sync job requested to cancel"}
 
 if __name__ == "__main__":
     uvicorn.run(app, host="127.0.0.1", port=8000)
