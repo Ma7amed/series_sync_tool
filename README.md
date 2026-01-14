@@ -2,7 +2,7 @@
 
 A powerful video and audio synchronization utility that uses FFmpeg and multiple alignment strategies to perfectly align audio tracks with video files. Whether you're working on a full series in batch mode or a single movie, this tool handles frame rate differences and start-offsets automatically.
 
-![Preview](https://raw.githubusercontent.com/Ma7amed/series_sync_tool/main/preview.png) *(Placeholder - replace with actual screenshot if available)*
+![Preview](https://raw.githubusercontent.com/Ma7amed/series_sync_tool/main/preview1.png) *(Placeholder - replace with actual screenshot if available)*
 
 ## ✨ Features
 
