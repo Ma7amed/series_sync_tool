@@ -39,6 +39,7 @@ class SyncRequest(BaseModel):
     out_dir: str
     series_name: str
     overwrite: bool = False
+    align_mode: str = "video"
     items: list[SyncItem]
 
 class BrowseRequest(BaseModel):
@@ -175,7 +176,7 @@ async def start_sync_stream(req: SyncRequest):
                         logger("Sync job aborted by user.")
                         break
 
-                    res_str = processor.process_pair(tag, vid_path, aud_path, out_path, overwrite=req.overwrite)
+                    res_str = processor.process_pair(tag, vid_path, aud_path, out_path, overwrite=req.overwrite, align_mode=req.align_mode)
                     
                     if res_str == "Cancelled":
                         logger(f"Item {tag} was cancelled.")

@@ -70,18 +70,18 @@ def get_fps(path: Path) -> float:
 #     # If no such segment, assume content starts at t=0
 #     return first_black_end
 
-def get_initial_content_time(path: Path) -> float:
+def get_initial_video_time(path: Path) -> float:
     """
     Use ffmpeg blackdetect to find when the first non-black content appears.
     Optimized: only scan first N seconds and downscale to speed it up.
     Returns a time in seconds. If no leading black is detected, returns 0.0.
     """
-    MAX_ANALYZE_SECONDS = 120  # adjust if you want, 60–120 is usually enough
+    MAX_ANALYZE_SECONDS = 120
 
     cmd = [
         "ffmpeg",
         "-hide_banner",
-        "-ss", "0",                 # start at beginning
+        "-ss", "0",
         "-t", str(MAX_ANALYZE_SECONDS),
         "-i", str(path),
         "-vf", "scale=320:-1,blackdetect=d=0.1:pix_th=0.10",
@@ -103,6 +103,39 @@ def get_initial_content_time(path: Path) -> float:
             break
 
     return first_black_end
+
+
+def get_initial_audio_time(path: Path) -> float:
+    """
+    Use ffmpeg silencedetect to find when the first non-silent content appears.
+    Returns a time in seconds. If no leading silence is detected, returns 0.0.
+    """
+    MAX_ANALYZE_SECONDS = 120
+
+    cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-ss", "0",
+        "-t", str(MAX_ANALYZE_SECONDS),
+        "-i", str(path),
+        "-af", "silencedetect=n=-50dB:d=0.1",
+        "-vn",
+        "-f", "null",
+        "-"
+    ]
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    out = proc.stdout
+
+    first_silence_end = 0.0
+    # [silencedetect @ 0x...] silence_start: 0 silence_end: 1.234
+    m = re.search(r"silence_start: 0\s+silence_end: (\d+(\.\d+)?)", out)
+    if not m:
+        # Sometimes it doesn't start at EXACTLY 0
+        m = re.search(r"silence_start: (\d+(\.\d+)?)\s+silence_end: (\d+(\.\d+)?)", out)
+        if m and float(m.group(1)) < 0.2:
+             first_silence_end = float(m.group(3))
+
+    return first_silence_end
 
 
 TAG_RE = re.compile(r'[sS](\d{1,2})\s*[^0-9a-zA-Z]*\s*[eE](\d{1,2})')
@@ -179,7 +212,7 @@ class SyncProcessor:
         else:
             print(msg)
 
-    def process_pair(self, tag: str, video_path: Path, audio_path: Path, out_path: Path, overwrite: bool = True) -> str:
+    def process_pair(self, tag: str, video_path: Path, audio_path: Path, out_path: Path, overwrite: bool = True, align_mode: str = "video") -> str:
         self.log("=" * 60)
         self.log(f"Processing: {tag}")
         
@@ -225,23 +258,30 @@ class SyncProcessor:
                 if dur_diff < DUR_SAME_TOL:
                     durations_equiv = True
 
-            # Blackdetect
+            # Alignment
             start_vid = 0.0
             start_aud = 0.0
             lead_trim = 0.0
 
-            if not durations_equiv:
-                self.log("Durations mismatch -> Checking for leading black/silence...")
-                start_vid = get_initial_content_time(video_path)
-                start_aud = get_initial_content_time(audio_path)
+            if align_mode == "none":
+                self.log("Alignment Mode: NONE -> Skipping leading trim.")
+            elif durations_equiv:
+                self.log("Durations match -> Skipping leading trim detection.")
+            else:
+                self.log(f"Alignment Mode: {align_mode.upper()}")
+                if align_mode == "audio":
+                    start_vid = get_initial_audio_time(video_path)
+                    start_aud = get_initial_audio_time(audio_path)
+                else: # default "video"
+                    start_vid = get_initial_video_time(video_path)
+                    start_aud = get_initial_video_time(audio_path)
+                
                 lead_offset = start_aud - start_vid
                 if lead_offset > 0.15:
                     lead_trim = lead_offset
                     self.log(f"Trimming {lead_trim:.3f}s from start of Audio.")
                 else:
                     self.log("No significant trim needed.")
-            else:
-                self.log("Durations match -> Skipping blackdetect.")
 
             same_fps = fps_diff < SAME_FPS_TOL
             

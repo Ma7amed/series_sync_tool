@@ -150,6 +150,18 @@
                     class="rounded bg-slate-700 border-slate-600 text-blue-500 focus:ring-offset-slate-900">
                 <span>Overwrite existing files</span>
             </label>
+
+            <div class="h-6 w-px bg-slate-700 mx-2"></div>
+
+            <label class="flex items-center gap-2 text-gray-400">
+                <span class="text-sm">Alignment:</span>
+                <select id="alignMode"
+                    class="bg-slate-700 border-slate-600 rounded p-1 text-sm focus:outline-none focus:border-blue-500">
+                    <option value="video">Video (Blackdetect)</option>
+                    <option value="audio">Audio (Silencedetect)</option>
+                    <option value="none">None (Manual)</option>
+                </select>
+            </label>
         </div>
 
         <!-- Main Content: Table & Logs -->
@@ -267,11 +279,23 @@
                     </div>
                 </div>
 
-                <div class="flex items-center gap-2 mb-4">
-                    <input type="checkbox" id="singleOverwrite"
-                        class="rounded bg-slate-700 border-slate-600 text-blue-500 focus:ring-offset-slate-900">
-                    <label for="singleOverwrite" class="text-sm text-gray-400 select-none cursor-pointer">Overwrite if
-                        exists</label>
+                <div class="flex items-center gap-4 mb-4">
+                    <label
+                        class="flex items-center gap-2 cursor-pointer select-none text-gray-400 hover:text-white transition">
+                        <input type="checkbox" id="singleOverwrite"
+                            class="rounded bg-slate-700 border-slate-600 text-blue-500 focus:ring-offset-slate-900">
+                        <span class="text-sm">Overwrite if exists</span>
+                    </label>
+
+                    <label class="flex items-center gap-2 text-gray-400">
+                        <span class="text-sm">Alignment:</span>
+                        <select id="singleAlignMode"
+                            class="bg-slate-700 border-slate-600 rounded p-1 text-sm focus:outline-none focus:border-blue-500">
+                            <option value="video">Video (Blackdetect)</option>
+                            <option value="audio">Audio (Silencedetect)</option>
+                            <option value="none">None (Manual)</option>
+                        </select>
+                    </label>
                 </div>
 
                 <div class="flex gap-2">
@@ -562,6 +586,7 @@
             const out_dir = document.getElementById('outDir').value;
             const series_name = document.getElementById('seriesName').value;
             const overwrite = document.getElementById('overwriteChk').checked;
+            const align_mode = document.getElementById('alignMode').value;
 
             if (!out_dir) {
                 log("Please set Output Directory.");
@@ -578,7 +603,7 @@
             }
 
             log(`Starting sync for ${itemsToSync.length} items...`);
-            document.getElementById('btnSync').disabled = true;
+            document.getElementById('btnSync').classList.add('hidden');
             document.getElementById('btnScan').disabled = true;
             document.getElementById('btnCancel').classList.remove('hidden');
             document.querySelectorAll('input[type="checkbox"]').forEach(el => el.disabled = true);
@@ -596,7 +621,7 @@
             const totalCount = itemsToSync.length;
 
             const payload = {
-                video_dir, audio_dir, out_dir, series_name, overwrite,
+                video_dir, audio_dir, out_dir, series_name, overwrite, align_mode,
                 items: itemsToSync
             };
 
@@ -650,6 +675,7 @@
                 log("Error during sync: " + e);
             } finally {
                 log("Batch job finished.");
+                document.getElementById('btnSync').classList.remove('hidden');
                 document.getElementById('btnSync').disabled = false;
                 document.getElementById('btnScan').disabled = false;
                 document.getElementById('btnCancel').classList.add('hidden');
@@ -673,6 +699,7 @@
             const oDir = document.getElementById('singleOutDir').value;
             const oName = document.getElementById('singleOutName').value;
             const overwrite = document.getElementById('singleOverwrite').checked;
+            const align_mode = document.getElementById('singleAlignMode').value;
 
             if (!vFile || !aFile || !oDir || !oName) {
                 log("Please select all inputs and specify output directory & filename.", 'singleLogConsole');
@@ -691,7 +718,7 @@
             log(`Audio: ${aFile}`, 'singleLogConsole');
             log(`Output: ${fullPath}`, 'singleLogConsole');
 
-            document.getElementById('btnSingleSync').disabled = true;
+            document.getElementById('btnSingleSync').classList.add('hidden');
             document.getElementById('btnSingleCancel').classList.remove('hidden');
 
             // Construct payload
@@ -701,6 +728,7 @@
                 out_dir: "",
                 series_name: "Single_Job",
                 overwrite: overwrite,
+                align_mode: align_mode,
                 items: [{
                     tag: "Single",
                     video_file: vFile,
@@ -742,6 +770,7 @@
             } catch (e) {
                 log("Error: " + e, 'singleLogConsole');
             } finally {
+                document.getElementById('btnSingleSync').classList.remove('hidden');
                 document.getElementById('btnSingleSync').disabled = false;
                 document.getElementById('btnSingleCancel').classList.add('hidden');
                 log("Job Finished.", 'singleLogConsole');
