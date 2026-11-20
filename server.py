@@ -3,22 +3,188 @@ import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from pathlib import Path
+import subprocess
 import threading
 import queue
 import json
-import time
+import os
+import platform
+import re
 
 # Import existing logic
 from sync_series import SeriesScanner, SyncProcessor
 
+# ---------------------------------------------------------------------
+# WSL <-> Windows path translation
+# The server runs inside WSL (for ffmpeg), but the UI is used from Windows,
+# so the UI shows/accepts Windows paths and we translate at the API boundary.
+# ---------------------------------------------------------------------
+IS_WSL = "microsoft" in platform.uname().release.lower()
+WSL_DISTRO = os.environ.get("WSL_DISTRO_NAME", "")
+MNT_ROOT = Path("/mnt")
+
+_WIN_DRIVE_RE = re.compile(r"^([A-Za-z]):(?:[\\/](.*))?$")
+_WIN_UNC_RE = re.compile(r"^[\\/]{2}wsl(?:\$|\.localhost)[\\/][^\\/]+(?:[\\/](.*))?$", re.IGNORECASE)
+_MNT_RE = re.compile(r"^/mnt/([a-z])(?:/(.*))?$")
+
+
+def to_internal(p: str) -> str:
+    """Windows-style path from the UI -> path usable inside WSL."""
+    p = (p or "").strip().strip('"')
+    if not IS_WSL or not p:
+        return p
+    m = _WIN_DRIVE_RE.match(p)
+    if m:  # D:\foo\bar -> /mnt/d/foo/bar
+        rest = (m.group(2) or "").replace("\\", "/").strip("/")
+        return f"/mnt/{m.group(1).lower()}" + ("/" + rest if rest else "")
+    m = _WIN_UNC_RE.match(p)
+    if m:  # \\wsl.localhost\Ubuntu\home\me -> /home/me
+        return "/" + (m.group(1) or "").replace("\\", "/").strip("/")
+    return p
+
+
+def to_display(p) -> str:
+    """Path inside WSL -> Windows-style path for the UI."""
+    s = str(p)
+    if not IS_WSL:
+        return s
+    m = _MNT_RE.match(s)
+    if m:  # /mnt/d/foo -> D:\foo
+        return m.group(1).upper() + ":\\" + (m.group(2) or "").replace("/", "\\")
+    if s.startswith("/") and WSL_DISTRO:  # /home/me -> \\wsl.localhost\Ubuntu\home\me
+        return "\\\\wsl.localhost\\" + WSL_DISTRO + s.replace("/", "\\")
+    return s
+
+
+# UI shows Windows-style paths (D:\...) when running on Windows or inside WSL
+WINDOWS_STYLE = IS_WSL or os.name == "nt"
+DRIVES = "::drives"  # virtual "This PC" location listing all drives
+_HIDDEN_NAMES = {"$recycle.bin", "system volume information", "lost+found"}
+
+if WINDOWS_STYLE:
+    PATH_EXAMPLES = {
+        "video_dir": r"D:\Series\Video",
+        "audio_dir": r"D:\Series\Audio",
+        "out_dir": r"D:\Series\Output",
+        "video_file": r"D:\Videos\episode.mkv",
+        "audio_file": r"D:\Audio\episode.m4a",
+        "save_dir": r"D:\Videos\Synced",
+    }
+else:
+    PATH_EXAMPLES = {
+        "video_dir": "/home/you/series/video",
+        "audio_dir": "/home/you/series/audio",
+        "out_dir": "/home/you/series/output",
+        "video_file": "/home/you/videos/episode.mkv",
+        "audio_file": "/home/you/audio/episode.m4a",
+        "save_dir": "/home/you/videos/synced",
+    }
+
+
+def list_drives() -> list[str]:
+    """Windows drive roots in display form, e.g. ['C:\\', 'D:\\']."""
+    if IS_WSL:
+        try:
+            return sorted(
+                p.name.upper() + ":\\"
+                for p in MNT_ROOT.iterdir()
+                if len(p.name) == 1 and p.name.isalpha() and p.is_dir()
+            )
+        except OSError:
+            return []
+    if os.name == "nt":
+        if hasattr(os, "listdrives"):  # Python 3.12+
+            return [d for d in os.listdrives() if os.path.isdir(d)]
+        return [f"{c}:\\" for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if os.path.isdir(f"{c}:\\")]
+    return []
+
+
+def _windows_home() -> Path | None:
+    """The Windows user profile folder (C:\\Users\\<name>), as a usable path."""
+    if os.name == "nt":
+        return Path.home()
+    if not IS_WSL:
+        return None
+    try:
+        out = subprocess.run(
+            ["cmd.exe", "/c", "echo %USERPROFILE%"], cwd="/mnt/c",
+            capture_output=True, text=True, timeout=5,
+        ).stdout.strip()
+        if out and "%" not in out:
+            p = Path(to_internal(out))
+            if p.is_dir():
+                return p
+    except Exception:
+        pass
+    # Fallback: the only real user folder under C:\Users
+    skip = {"public", "default", "default user", "all users"}
+    try:
+        users = [p for p in (MNT_ROOT / "c" / "Users").iterdir()
+                 if p.is_dir() and p.name.lower() not in skip]
+    except OSError:
+        users = []
+    return users[0] if len(users) == 1 else None
+
+
+_places_cache: list[dict] | None = None
+
+
+def get_places() -> list[dict]:
+    global _places_cache
+    if _places_cache is None:
+        places = []
+        home = _windows_home() if WINDOWS_STYLE else Path.home()
+        if home:
+            places.append({"name": "Home", "icon": "home", "path": to_display(home)})
+            for sub, icon in [("Desktop", "desktop"), ("Downloads", "download"),
+                              ("Videos", "video"), ("Music", "audio"), ("Documents", "doc")]:
+                if (home / sub).is_dir():
+                    places.append({"name": sub, "icon": icon, "path": to_display(home / sub)})
+        if IS_WSL:
+            places.append({"name": "Linux home", "icon": "linux", "path": to_display(Path.home())})
+        _places_cache = places
+    return _places_cache
+
+
+def _crumb_name(p: Path) -> str:
+    s = str(p)
+    m = _MNT_RE.match(s) if IS_WSL else None
+    if m and not m.group(2):
+        return m.group(1).upper() + ":"
+    if p.name:
+        return p.name
+    if p.drive:  # native Windows drive root
+        return p.drive
+    return f"{WSL_DISTRO} (Linux)" if IS_WSL and WSL_DISTRO else "/"
+
+
+def make_crumbs(p: Path) -> list[dict]:
+    chain = list(reversed([p, *p.parents]))
+    if IS_WSL and _MNT_RE.match(str(p)):
+        chain = [a for a in chain if _MNT_RE.match(str(a))]  # drop "/" and "/mnt"
+    crumbs = [{"name": "This PC", "path": DRIVES}] if WINDOWS_STYLE else []
+    crumbs += [{"name": _crumb_name(a), "path": to_display(a)} for a in chain]
+    return crumbs
+
+
+def drives_listing() -> dict:
+    return {
+        "current": "",
+        "parent": None,
+        "crumbs": [{"name": "This PC", "path": DRIVES}],
+        "entries": [{"name": d.rstrip("\\"), "path": d, "kind": "drive"} for d in list_drives()],
+    }
+
+
 app = FastAPI()
-templates = Jinja2Templates(directory="templates")
+templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
 # Global cancellation event
 cancel_event = threading.Event()
+# Held while a sync job runs
+sync_lock = threading.Lock()
 
 # Models
 class ScanRequest(BaseModel):
@@ -45,25 +211,26 @@ class SyncRequest(BaseModel):
 class BrowseRequest(BaseModel):
     path: str = ""
     include_files: bool = False
+    strict: bool = False  # True when the user typed the path: report "not found" instead of falling back
 
 # Routes
 @app.get("/", response_class=HTMLResponse)
 async def read_root(request: Request):
-    return templates.TemplateResponse("index.html", {"request": request})
+    return templates.TemplateResponse(request, "index.html", {"ex": PATH_EXAMPLES})
 
 @app.post("/api/scan")
 async def scan_files(req: ScanRequest):
-    vid = Path(req.video_dir)
-    aud = Path(req.audio_dir)
-    
+    vid = Path(to_internal(req.video_dir))
+    aud = Path(to_internal(req.audio_dir))
+
     if not vid.exists() or not aud.exists():
         return {"error": "Directories not found"}
-        
+
     scanner = SeriesScanner(vid, aud)
     matches = scanner.scan()
-    
+
     # Check for existing output files
-    out_path = Path(req.out_dir) if req.out_dir else None
+    out_path = Path(to_internal(req.out_dir)) if req.out_dir else None
     
     # Convert to JSON-friendly list
     result = []
@@ -84,50 +251,92 @@ async def scan_files(req: ScanRequest):
     
     return {"matches": result}
 
+@app.get("/api/places")
+def places():
+    return {"places": get_places(), "drives": list_drives()}
+
 @app.post("/api/browse")
-async def browse_dir(req: BrowseRequest):
+def browse_dir(req: BrowseRequest):
     try:
-        current = Path(req.path) if req.path else Path.cwd()
+        if req.path == DRIVES:
+            return drives_listing()
+
+        raw = to_internal(req.path)
+        if os.name == "nt" and re.fullmatch(r"[A-Za-z]:", raw):
+            raw += "\\"  # "D:" alone means "current dir on D:", we want the root
+        current = Path(raw) if raw else Path.cwd()
         if not current.exists():
-            current = Path.cwd()
-        
-        # Resolve to absolute
+            if req.strict:
+                return {"error": f"Can't find '{req.path}'. Check the spelling and try again."}
+            # Stale value in an input box: open the nearest folder that still exists
+            current = next((a for a in current.parents if a.exists()), Path.cwd())
+
         current = current.resolve()
-        
-        is_file = current.is_file()
-        if is_file:
+
+        selected = None
+        if current.is_file():
+            selected = current.name
             current = current.parent
 
-        folders = []
-        files = []
+        # In WSL, /mnt is shown as the "This PC" list of Windows drives
+        if IS_WSL and current == MNT_ROOT:
+            return drives_listing()
+
+        dirs, files = [], []
         try:
             for p in current.iterdir():
-                if p.name.startswith("."):
+                if p.name.startswith((".", "$")) or p.name.lower() in _HIDDEN_NAMES:
                     continue
-                if p.is_dir():
-                    folders.append(p.name)
-                elif req.include_files and p.is_file():
-                    files.append(p.name)
-                    
+                try:
+                    is_dir = p.is_dir()
+                    if not is_dir and not (req.include_files and p.is_file()):
+                        continue
+                    st = p.stat()
+                except OSError:
+                    continue  # broken link / no access
+                entry = {"name": p.name, "path": to_display(p), "mtime": st.st_mtime}
+                if is_dir:
+                    entry["kind"] = "dir"
+                    dirs.append(entry)
+                else:
+                    entry["kind"] = "file"
+                    entry["size"] = st.st_size
+                    files.append(entry)
         except PermissionError:
-            pass 
+            return {"error": f"Access to '{to_display(current)}' was denied."}
 
-        folders.sort()
-        files.sort()
-        
+        dirs.sort(key=lambda e: e["name"].lower())
+        files.sort(key=lambda e: e["name"].lower())
+
+        m = _MNT_RE.match(str(current)) if IS_WSL else None
+        if m and not m.group(2):
+            parent = DRIVES  # WSL drive root (/mnt/d) -> This PC
+        elif current.parent != current:
+            parent = to_display(current.parent)
+        else:
+            parent = DRIVES if os.name == "nt" else None  # native Windows drive root
+
         return {
-            "current": str(current),
-            "parent": str(current.parent),
-            "folders": folders,
-            "files": files
+            "current": to_display(current),
+            "parent": parent,
+            "crumbs": make_crumbs(current),
+            "entries": dirs + files,
+            "selected": selected,
         }
     except Exception as e:
         return {"error": str(e)}
 
 @app.post("/api/sync")
 async def start_sync_stream(req: SyncRequest):
+    # Only one job at a time: two jobs would share the cancel button and could write the same files
+    if not sync_lock.acquire(blocking=False):
+        busy = "LOG: Another sync job is already running. Wait for it to finish or cancel it first.\n"
+        return StreamingResponse(iter([busy]), media_type="text/plain")
+
+    # Reset the cancel flag here (not in the worker) so a Cancel clicked right after Start isn't lost
+    cancel_event.clear()
     msg_queue = queue.Queue()
-    
+
     def logger(msg):
         msg_queue.put(f"LOG: {msg}")
 
@@ -138,15 +347,13 @@ async def start_sync_stream(req: SyncRequest):
 
     def worker():
         try:
-            vid_base = Path(req.video_dir)
-            aud_base = Path(req.audio_dir)
-            
+            vid_base = Path(to_internal(req.video_dir))
+            aud_base = Path(to_internal(req.audio_dir))
+            out_dir = Path(to_internal(req.out_dir)) if req.out_dir else None
+
             # If out_dir is provided, ensure it exists
-            if req.out_dir:
-                Path(req.out_dir).mkdir(parents=True, exist_ok=True)
-            
-            # Clear any previous cancellation
-            cancel_event.clear()
+            if out_dir:
+                out_dir.mkdir(parents=True, exist_ok=True)
             
             processor = SyncProcessor(logger_func=logger, cancel_event=cancel_event)
             
@@ -158,17 +365,18 @@ async def start_sync_stream(req: SyncRequest):
                 tag = item.tag
                 status_update(tag, "Processing...", "yellow")
                 
-                vid_path = vid_base / item.video_file
-                aud_path = aud_base / item.audio_file
-                
+                # In single mode these are full Windows paths; in batch mode just names
+                vid_path = vid_base / to_internal(item.video_file)
+                aud_path = aud_base / to_internal(item.audio_file)
+
                 if item.output_path:
-                    out_path = Path(item.output_path)
+                    out_path = Path(to_internal(item.output_path))
                     # Ensure parent dir exists for this specific file
                     out_path.parent.mkdir(parents=True, exist_ok=True)
                 else:
                     # Batch mode logic
                     stem = f"{req.series_name} {tag}" if req.series_name else tag
-                    out_path = Path(req.out_dir) / f"{stem}.mp4"
+                    out_path = out_dir / f"{stem}.mp4"
                 
                 try:
                     # Check for cancellation before processing each item
@@ -192,11 +400,12 @@ async def start_sync_stream(req: SyncRequest):
                     logger(f"Exception for {tag}: {e}")
                     status_update(tag, f"Error: {e}", "red")
 
-            logger("All tasks completed.")
-            msg_queue.put(None) # Sentinel
+            logger("Stopped." if cancel_event.is_set() else "All tasks completed.")
         except Exception as e:
             logger(f"Worker crashed: {e}")
-            msg_queue.put(None)
+        finally:
+            sync_lock.release()
+            msg_queue.put(None)  # Sentinel: ends the response stream
 
     # Start thread
     t = threading.Thread(target=worker)
