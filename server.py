@@ -213,10 +213,22 @@ class BrowseRequest(BaseModel):
     include_files: bool = False
     strict: bool = False  # True when the user typed the path: report "not found" instead of falling back
 
+def _environment() -> dict:
+    """ffmpeg version and system, for the status chip in the page header."""
+    system = "WSL" if IS_WSL else {"nt": "Windows", "posix": platform.system() or "Linux"}.get(os.name, os.name)
+    try:
+        out = subprocess.run(["ffmpeg", "-hide_banner", "-version"], capture_output=True, text=True, timeout=10).stdout
+        m = re.search(r"ffmpeg version (?:n)?(\d+(?:\.\d+)?)", out)
+        return {"ok": True, "label": f"ffmpeg {m.group(1) if m else ''} · {system}".replace("  ", " ")}
+    except (OSError, subprocess.SubprocessError):
+        return {"ok": False, "label": f"ffmpeg not found · {system}"}
+
+ENV = _environment()
+
 # Routes
 @app.get("/", response_class=HTMLResponse)
 async def read_root(request: Request):
-    return templates.TemplateResponse(request, "index.html", {"ex": PATH_EXAMPLES})
+    return templates.TemplateResponse(request, "index.html", {"ex": PATH_EXAMPLES, "env": ENV})
 
 @app.post("/api/scan")
 async def scan_files(req: ScanRequest):
@@ -340,9 +352,9 @@ async def start_sync_stream(req: SyncRequest):
     def logger(msg):
         msg_queue.put(f"LOG: {msg}")
 
-    def status_update(tag, status, color):
-        # Send a special JSON packet for UI updates
-        data = json.dumps({"tag": tag, "status": status, "color": color})
+    def status_update(tag, status, color, report=None):
+        # Send a special JSON packet for UI updates (report: the sync map of a finished item)
+        data = json.dumps({"tag": tag, "status": status, "color": color, "report": report})
         msg_queue.put(f"STATUS: {data}")
 
     def worker():
@@ -391,7 +403,7 @@ async def start_sync_stream(req: SyncRequest):
                         status_update(tag, "Cancelled", "gray")
                         break # Stop the entire batch
                     if res_str.startswith("Done"):
-                        status_update(tag, res_str, "green")
+                        status_update(tag, res_str, "green", processor.last_report)
                     elif res_str.startswith("Skipped"):
                         status_update(tag, res_str, "gray")
                     else:

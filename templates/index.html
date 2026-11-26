@@ -4,83 +4,285 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Series Sync Tool</title>
-    <script src="https://cdn.tailwindcss.com"></script>
+    <title>Series Sync</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
     <style>
-        body {
-            background-color: #0f172a;
-            color: #e2e8f0;
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        /* An editing-suite workbench: settings on the left, the episode queue in the middle,
+           and the sync map (picture lane over sound lane, shift per part) as the result view. */
+        :root {
+            --bg: #0E1117; --panel: #151A22; --panel-2: #1B212B; --line: #29313E; --line-2: #343E4E;
+            --fg: #E7EAF0; --muted: #8B94A5; --faint: #5D6676;
+            --accent: #F2A93B; --accent-ink: #1B1204; --accent-soft: rgba(242,169,59,.14);
+            --video: #7AA7FF; --audio: #C29BFF; --video-soft: rgba(122,167,255,.16); --audio-soft: rgba(194,155,255,.16);
+            --ok: #6FCF97; --ok-soft: rgba(111,207,151,.14); --warn: #F0905D; --warn-soft: rgba(240,144,93,.14);
+            --err: #F06A7E; --err-soft: rgba(240,106,126,.14);
+            --shadow: 0 24px 60px rgba(0,0,0,.5);
+            --font-ui: "Instrument Sans", "Segoe UI", system-ui, sans-serif;
+            --font-mono: "JetBrains Mono", Consolas, "Cascadia Mono", monospace;
+            color-scheme: dark;
+        }
+        @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) {
+            --bg: #F3F4F7; --panel: #FFFFFF; --panel-2: #F0F2F6; --line: #DADEE6; --line-2: #C8CEDA;
+            --fg: #171B23; --muted: #5B6474; --faint: #8A92A1;
+            --accent: #B56A00; --accent-ink: #FFFFFF; --accent-soft: rgba(181,106,0,.10);
+            --video: #2F62D9; --audio: #7A4CD6; --video-soft: rgba(47,98,217,.10); --audio-soft: rgba(122,76,214,.10);
+            --ok: #1C8A4C; --ok-soft: rgba(28,138,76,.10); --warn: #C0541E; --warn-soft: rgba(192,84,30,.10);
+            --err: #C6283F; --err-soft: rgba(198,40,63,.09); --shadow: 0 24px 60px rgba(20,30,50,.25);
+            color-scheme: light;
+        } }
+        :root[data-theme="light"] {
+            --bg: #F3F4F7; --panel: #FFFFFF; --panel-2: #F0F2F6; --line: #DADEE6; --line-2: #C8CEDA;
+            --fg: #171B23; --muted: #5B6474; --faint: #8A92A1;
+            --accent: #B56A00; --accent-ink: #FFFFFF; --accent-soft: rgba(181,106,0,.10);
+            --video: #2F62D9; --audio: #7A4CD6; --video-soft: rgba(47,98,217,.10); --audio-soft: rgba(122,76,214,.10);
+            --ok: #1C8A4C; --ok-soft: rgba(28,138,76,.10); --warn: #C0541E; --warn-soft: rgba(192,84,30,.10);
+            --err: #C6283F; --err-soft: rgba(198,40,63,.09); --shadow: 0 24px 60px rgba(20,30,50,.25);
+            color-scheme: light;
         }
 
-        .input-dark {
-            background-color: #1e293b;
-            border: 1px solid #334155;
-            color: white;
-        }
+        * { box-sizing: border-box; }
+        html { -webkit-text-size-adjust: 100%; }
+        body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font-ui); font-size: 14px; line-height: 1.45; }
+        .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+        button, input, select { font: inherit; color: inherit; }
+        :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .hidden { display: none !important; }
+        .flex { display: flex; }
+        .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .text-right { text-align: right; }
 
-        /* Custom Grid for Resizable Columns */
-        .match-grid {
-            display: grid;
-            grid-template-columns: 40px 100px 1.5fr 1.5fr 150px;
-            /* Default widths */
-            gap: 0.5rem;
-        }
+        .wrap { max-width: 1440px; margin: 0 auto; padding: 16px max(16px, env(safe-area-inset-right, 0px)) 32px max(16px, env(safe-area-inset-left, 0px)); display: flex; flex-direction: column; gap: 16px; }
 
-        /* Column Resizer Handle */
-        .col-resizer {
-            display: inline-block;
-            width: 4px;
-            height: 100%;
-            position: absolute;
-            right: 0;
-            top: 0;
-            cursor: col-resize;
-            z-index: 10;
-        }
+        /* top bar */
+        .topbar { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+        .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; letter-spacing: -.01em; }
+        .brand-mark { width: 26px; display: grid; gap: 3px; }
+        .brand-mark i { display: block; height: 6px; border-radius: 2px; }
+        .brand-mark i:first-child { background: var(--video); width: 100%; }
+        .brand-mark i:last-child { background: var(--audio); width: 80%; margin-left: 20%; }
+        .tabs { display: inline-flex; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 3px; }
+        .tabs button { border: 0; background: transparent; padding: 6px 14px; border-radius: 6px; color: var(--muted); font-weight: 500; cursor: pointer; }
+        .tabs button[aria-selected="true"] { background: var(--panel-2); color: var(--fg); box-shadow: inset 0 0 0 1px var(--line-2); }
+        .env { margin-left: auto; display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; }
+        .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+        .dot.bad { background: var(--err); box-shadow: 0 0 0 3px var(--err-soft); }
 
-        .col-resizer:hover,
-        .col-resizer.resizing {
-            background-color: #3b82f6;
-            /* Blue */
-        }
+        /* shell */
+        .shell { display: grid; grid-template-columns: minmax(300px, 360px) minmax(0, 1fr); gap: 16px; align-items: start; }
+        @media (max-width: 960px) { .shell { grid-template-columns: minmax(0, 1fr); } }
+        .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+        .rail { display: flex; flex-direction: column; }
+        .rail section { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+        .rail section + section { border-top: 1px solid var(--line); }
+        .eyebrow { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
 
-        .header-cell {
-            position: relative;
-            overflow: hidden;
-            display: flex;
-            align-items: center;
-        }
+        /* fields */
+        .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+        .field > label, .field > .label { font-size: 12.5px; color: var(--muted); font-weight: 500; display: flex; align-items: center; gap: 7px; }
+        .lane { font-family: var(--font-mono); font-size: 10px; font-weight: 600; padding: 1px 5px; border-radius: 4px; letter-spacing: .02em; }
+        .lane.v { color: var(--video); background: var(--video-soft); }
+        .lane.a { color: var(--audio); background: var(--audio-soft); }
+        .lane.o { color: var(--accent); background: var(--accent-soft); }
+        .path { display: flex; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); overflow: hidden; }
+        .path:focus-within { border-color: var(--accent); }
+        .path input { flex: 1; min-width: 0; border: 0; background: transparent; padding: 8px 10px; font-family: var(--font-mono); font-size: 12px; outline: none; }
+        .path input::placeholder, .text::placeholder { color: var(--faint); }
+        .path button { border: 0; border-left: 1px solid var(--line); background: var(--panel-2); padding: 0 11px; cursor: pointer; color: var(--muted); display: grid; place-items: center; }
+        .path button:hover { color: var(--fg); }
+        .text { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 8px 10px; outline: none; width: 100%; }
+        .text.mono { font-size: 12px; }
+        .text:focus { border-color: var(--accent); }
+        .hint { font-size: 12px; color: var(--faint); }
+
+        /* alignment choice */
+        .modes { display: grid; gap: 6px; }
+        .mode { display: grid; grid-template-columns: 18px 1fr; gap: 2px 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; cursor: pointer; }
+        .mode:hover { border-color: var(--line-2); }
+        .mode input { margin: 2px 0 0; accent-color: var(--accent); grid-row: span 2; }
+        .mode b { font-weight: 600; display: flex; gap: 8px; align-items: center; }
+        .mode > span { color: var(--muted); font-size: 12.5px; grid-column: 2; }
+        .mode:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+        .tag { font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); }
+        .switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
+        .switch input { appearance: none; -webkit-appearance: none; margin: 0; width: 34px; height: 20px; border-radius: 999px; background: var(--line-2); position: relative; cursor: pointer; flex: none; transition: background .15s; }
+        .switch input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--fg); transition: transform .15s; }
+        .switch input:checked { background: var(--accent); }
+        .switch input:checked::after { transform: translateX(14px); background: var(--accent-ink); }
+
+        /* buttons */
+        .btn { border: 1px solid var(--line-2); background: var(--panel-2); padding: 8px 14px; border-radius: 8px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; }
+        .btn:hover:not(:disabled) { border-color: var(--faint); }
+        .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+        .btn.primary:hover:not(:disabled) { filter: brightness(1.07); border-color: var(--accent); }
+        .btn.danger { color: var(--err); border-color: var(--err); background: var(--err-soft); }
+        .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+        .btn.ghost:hover:not(:disabled) { background: var(--panel-2); color: var(--fg); border-color: transparent; }
+        .btn:disabled { opacity: .45; cursor: not-allowed; }
+
+        /* queue */
+        .stage { display: flex; flex-direction: column; min-width: 0; }
+        .stage-head { padding: 14px 16px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+        .stage-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
+        .counts { display: flex; gap: 14px; color: var(--muted); font-size: 12.5px; flex-wrap: wrap; }
+        .counts b { color: var(--fg); font-weight: 600; }
+        .actions { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+        .progress { padding: 12px 16px; border-bottom: 1px solid var(--line); display: grid; gap: 8px; background: var(--accent-soft); }
+        .progress-row { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; flex-wrap: wrap; }
+        .bar { height: 5px; background: var(--line); border-radius: 999px; overflow: hidden; }
+        .bar i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .3s; }
+        .table-wrap { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; min-width: 720px; table-layout: fixed; }
+        col.c-chk { width: 44px; } col.c-map { width: 176px; } col.c-status { width: 148px; }
+        th { text-align: left; font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--faint); padding: 9px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+        td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+        tbody tr.ep { cursor: pointer; }
+        tbody tr.ep:hover td { background: var(--panel-2); }
+        tr.ep.off td:not(:first-child) { opacity: .45; }
+        tr.ep.open td { background: var(--panel-2); border-bottom-color: transparent; }
+        td.chk, th.chk { width: 40px; }
+        td.chk input, th.chk input { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; vertical-align: middle; }
+        .ep-tag { font-family: var(--font-mono); font-weight: 600; font-size: 12.5px; }
+        .ep-out { color: var(--faint); font-size: 11.5px; font-family: var(--font-mono); }
+        .file { font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); }
+        .empty-row td { text-align: center; color: var(--faint); padding: 48px 16px; cursor: default; }
+        .chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+        .chip.queued { color: var(--muted); background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--line); }
+        .chip.run { color: var(--accent); background: var(--accent-soft); }
+        .chip.ok { color: var(--ok); background: var(--ok-soft); }
+        .chip.warn { color: var(--warn); background: var(--warn-soft); }
+        .chip.err { color: var(--err); background: var(--err-soft); }
+        .chip.skip { color: var(--faint); background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+        .spin { width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        @media (prefers-reduced-motion: reduce) { .spin { animation: none; } .bar i { transition: none; } }
+
+        /* mini sync map */
+        .mini { position: relative; height: 14px; width: 100%; max-width: 150px; border-radius: 3px; background: var(--panel-2); overflow: hidden; }
+        .mini i { position: absolute; top: 0; bottom: 0; }
+        .mini i.seg { background: var(--audio); opacity: .75; }
+        .mini i.seg.alt { opacity: .45; }
+        .mini i.gap { width: 2px; background: var(--accent); }
+        .mini i.gap.cut { background: var(--warn); }
+        .mini-none { color: var(--faint); font-size: 12px; }
+
+        /* detail */
+        tr.detail td { padding: 4px 16px 18px; background: var(--panel-2); cursor: default; }
+        .detail-grid { display: grid; gap: 12px; }
+        .detail-head { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); align-items: center; }
+        .detail-head b { color: var(--fg); font-weight: 600; }
+
+        /* big sync map */
+        .map { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 6px 10px; align-items: center; }
+        .map .lbl { font-size: 11px; font-weight: 600; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+        .track { position: relative; height: 26px; border-radius: 4px; }
+        .track.v { background: var(--video-soft); box-shadow: inset 0 0 0 1px var(--video); }
+        .track.v::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 10px, var(--video-soft) 10px 12px); border-radius: 4px; }
+        .track .part { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: var(--audio-soft); box-shadow: inset 0 0 0 1px var(--audio); display: flex; align-items: center; justify-content: center; overflow: hidden; }
+        .track .part em { font-style: normal; font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: var(--audio); white-space: nowrap; }
+        .track .silence { position: absolute; top: -4px; bottom: -4px; width: 3px; margin-left: -1.5px; background: var(--accent); border-radius: 2px; }
+        .track .silence.cut { background: var(--warn); }
+        .ruler { position: relative; height: 16px; grid-column: 2; }
+        .ruler span { position: absolute; transform: translateX(-50%); font-size: 10.5px; color: var(--faint); font-family: var(--font-mono); white-space: nowrap; }
+        .ruler span:first-child { transform: none; }
+        .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+        .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+        .parts-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+        .part-card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--panel); font-size: 12px; display: grid; gap: 2px; align-content: start; }
+        .part-card .mono { font-size: 11.5px; color: var(--muted); }
+        .part-card b { font-family: var(--font-mono); font-size: 13px; }
+        .part-card .note { color: var(--accent); font-size: 11.5px; }
+        .part-card .note.cut { color: var(--warn); }
+
+        /* log */
+        .log { border-top: 1px solid var(--line); }
+        .log-head { display: flex; align-items: center; gap: 10px; padding: 10px 16px; cursor: pointer; user-select: none; }
+        .log-head .last { flex: 1; min-width: 0; color: var(--faint); font-family: var(--font-mono); font-size: 11.5px; }
+        .log-head svg { transition: transform .15s; color: var(--muted); flex: none; }
+        .log.open .log-head svg { transform: rotate(180deg); }
+        .log-body { display: none; max-height: 280px; overflow: auto; padding: 4px 16px 14px; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.6; }
+        .log.open .log-body { display: block; }
+        .log-body div { white-space: pre-wrap; word-break: break-word; }
+        .log-body .t { color: var(--faint); margin-right: 10px; }
+        .log-body .ok { color: var(--ok); } .log-body .warn { color: var(--warn); } .log-body .err { color: var(--err); }
+        .log-body .hl { color: var(--accent); } .log-body .dim { color: var(--muted); }
+
+        /* single */
+        .single { display: grid; grid-template-columns: minmax(300px, 420px) minmax(0, 1fr); gap: 16px; align-items: start; }
+        @media (max-width: 960px) { .single { grid-template-columns: minmax(0, 1fr); } }
+        .card-body { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+        .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        @media (max-width: 520px) { .row2 { grid-template-columns: 1fr; } }
+        .seg { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+        .seg label { text-align: center; padding: 7px 4px; cursor: pointer; font-size: 12.5px; font-weight: 500; color: var(--muted); border-left: 1px solid var(--line); position: relative; }
+        .seg label:first-child { border-left: 0; }
+        .seg input { position: absolute; opacity: 0; pointer-events: none; }
+        .seg label:has(input:checked) { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+        .seg label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+        .result-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+        .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
+        .stat { border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; display: grid; gap: 1px; }
+        .stat span { font-size: 11px; color: var(--faint); text-transform: uppercase; letter-spacing: .07em; font-weight: 600; }
+        .stat b { font-family: var(--font-mono); font-size: 15px; font-weight: 600; }
+        .placeholder { border: 1px dashed var(--line-2); border-radius: 10px; padding: 32px 16px; text-align: center; color: var(--faint); }
+        .single .log { border: 1px solid var(--line); border-radius: 10px; }
+
         /* ---------- File browser ---------- */
+        .fb-overlay { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(5,8,14,.6); backdrop-filter: blur(3px); }
+        .fb-window { width: 100%; max-width: 1024px; height: 82vh; display: flex; flex-direction: column; overflow: hidden; background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px; box-shadow: var(--shadow); }
+        .fb-bar { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+        .fb-title { display: flex; align-items: center; gap: 8px; flex: 1; color: var(--accent); }
+        .fb-title h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--fg); }
         .fb-svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-        .fb-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 6px; color: #94a3b8; flex: none; }
-        .fb-icon-btn:hover:not(:disabled) { background: #1e293b; color: #f1f5f9; }
+        .fb-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 6px; color: var(--muted); flex: none; border: 0; background: transparent; cursor: pointer; }
+        .fb-icon-btn:hover:not(:disabled) { background: var(--panel-2); color: var(--fg); }
         .fb-icon-btn:disabled { opacity: .3; cursor: default; }
+        .fb-address { flex: 1; min-width: 0; height: 36px; margin-left: 4px; display: flex; align-items: center; border-radius: 7px; background: var(--bg); border: 1px solid var(--line); cursor: text; }
+        .fb-address:hover { border-color: var(--line-2); }
+        .fb-address:focus-within { border-color: var(--accent); }
+        .fb-address input { width: 100%; height: 100%; border: 0; background: transparent; padding: 0 12px; font-family: var(--font-mono); font-size: 12.5px; outline: none; }
+        .fb-search { position: relative; width: 220px; margin-left: 4px; flex: none; }
+        .fb-search > span { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--faint); pointer-events: none; display: flex; }
+        .fb-search input { width: 100%; height: 36px; padding: 0 8px 0 32px; border-radius: 7px; background: var(--bg); border: 1px solid var(--line); outline: none; font-size: 13px; }
+        .fb-search input:focus { border-color: var(--accent); }
+        @media (max-width: 640px) { .fb-search { width: 120px; } }
+        .fb-body { display: flex; flex: 1; min-height: 0; }
+        .fb-side { width: 210px; flex: none; border-right: 1px solid var(--line); overflow-y: auto; padding: 8px 0; }
+        @media (max-width: 768px) { .fb-side { display: none; } }
+        .fb-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
         .fb-row { display: grid; grid-template-columns: minmax(0, 1fr) 170px 90px; gap: 12px; align-items: center; padding: 0 16px; }
-        .fb-head { height: 32px; flex: none; font-size: 12px; font-weight: 600; color: #64748b; border-bottom: 1px solid #1e293b; }
-        .fb-item { height: 34px; font-size: 13.5px; color: #cbd5e1; cursor: default; user-select: none; border-left: 2px solid transparent; }
-        .fb-item > span:not(.fb-name) { color: #64748b; font-size: 12.5px; white-space: nowrap; }
-        .fb-item:hover { background: #1e293b; }
-        .fb-item.fb-selected { background: rgba(59, 130, 246, .16); border-left-color: #3b82f6; color: #fff; }
-        #fbList:focus .fb-item.fb-selected { background: rgba(59, 130, 246, .28); }
-        .fb-item.fb-dim .fb-name { opacity: .6; }
+        .fb-head { height: 32px; flex: none; font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--faint); border-bottom: 1px solid var(--line); }
+        #fbList { flex: 1; overflow-y: auto; outline: none; position: relative; }
+        .fb-item { height: 34px; font-size: 13.5px; color: var(--fg); cursor: default; user-select: none; border-left: 2px solid transparent; }
+        .fb-item > span:not(.fb-name) { color: var(--faint); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+        .fb-item:hover { background: var(--panel-2); }
+        .fb-item.fb-selected { background: var(--accent-soft); border-left-color: var(--accent); }
+        #fbList:focus .fb-item.fb-selected { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+        .fb-item.fb-dim .fb-name { opacity: .55; }
         .fb-name { display: flex; align-items: center; gap: 10px; min-width: 0; }
-        .fb-ic-dir { color: #fbbf24; } .fb-ic-video { color: #38bdf8; } .fb-ic-audio { color: #a78bfa; }
-        .fb-ic-file { color: #64748b; } .fb-ic-drive { color: #cbd5e1; } .fb-ic-side { color: #94a3b8; }
-        .fb-crumbs { scrollbar-width: none; } .fb-crumbs::-webkit-scrollbar { display: none; }
-        .fb-crumb { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 4px; font-size: 13px; color: #cbd5e1; white-space: nowrap; flex: none; }
-        .fb-crumb:hover { background: #334155; color: #fff; }
-        .fb-crumb:last-child { color: #f8fafc; font-weight: 600; }
-        .fb-sep { color: #475569; flex: none; display: inline-flex; }
+        .fb-ic-dir { color: var(--accent); } .fb-ic-video { color: var(--video); } .fb-ic-audio { color: var(--audio); }
+        .fb-ic-file { color: var(--faint); } .fb-ic-drive { color: var(--muted); } .fb-ic-side { color: var(--faint); }
+        .fb-crumbs { display: flex; align-items: center; min-width: 0; overflow-x: auto; padding: 0 4px; scrollbar-width: none; }
+        .fb-crumbs::-webkit-scrollbar { display: none; }
+        .fb-crumb { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 4px; font-size: 13px; color: var(--muted); white-space: nowrap; flex: none; border: 0; background: transparent; cursor: pointer; }
+        .fb-crumb:hover { background: var(--panel-2); color: var(--fg); }
+        .fb-crumb:last-child { color: var(--fg); font-weight: 600; }
+        .fb-sep { color: var(--faint); flex: none; display: inline-flex; }
         .fb-sep .fb-svg { width: 14px; height: 14px; }
-        .fb-side-title { padding: 12px 16px 4px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: #64748b; }
-        .fb-side-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 16px; font-size: 13px; color: #cbd5e1; text-align: left; border-left: 2px solid transparent; }
-        .fb-side-item:hover { background: #1e293b; color: #fff; }
-        .fb-side-item.active { background: rgba(59, 130, 246, .15); border-left-color: #3b82f6; color: #fff; }
-        .fb-side-item.active .fb-ic-side { color: #60a5fa; }
-        .fb-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 100%; padding: 24px; text-align: center; font-size: 13px; color: #64748b; }
-        .fb-empty .fb-svg { width: 36px; height: 36px; stroke-width: 1.3; color: #334155; }
+        .fb-side-title { padding: 12px 16px 4px; font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--faint); }
+        .fb-side-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 16px; font-size: 13px; color: var(--muted); text-align: left; border: 0; border-left: 2px solid transparent; background: transparent; cursor: pointer; }
+        .fb-side-item:hover { background: var(--panel-2); color: var(--fg); }
+        .fb-side-item.active { background: var(--accent-soft); border-left-color: var(--accent); color: var(--fg); }
+        .fb-side-item.active .fb-ic-side { color: var(--accent); }
+        .fb-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 100%; padding: 24px; text-align: center; font-size: 13px; color: var(--faint); }
+        .fb-empty .fb-svg { width: 36px; height: 36px; stroke-width: 1.3; color: var(--line-2); }
         .fb-loading { opacity: .45; pointer-events: none; transition: opacity .15s; }
+        .fb-statusbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 6px 16px; border-top: 1px solid var(--line); font-size: 12px; color: var(--faint); }
+        .fb-statusbar #fbError { color: var(--err); }
+        .fb-footer { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--line); background: var(--panel-2); }
+        .fb-footer label { align-items: center; gap: 8px; font-size: 13px; color: var(--muted); white-space: nowrap; cursor: pointer; user-select: none; }
+        .fb-footer label input { accent-color: var(--accent); }
+        #fbSelection { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
         @media (max-width: 640px) {
             .fb-row { grid-template-columns: minmax(0, 1fr) 80px; }
             .fb-row > span:nth-child(2) { display: none; }
@@ -88,369 +290,172 @@
     </style>
 </head>
 
-<body class="h-screen flex flex-col p-6 overflow-hidden">
+<body>
+<div class="wrap">
+    <header class="topbar">
+        <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i></span>Series Sync</div>
+        <div class="tabs" role="tablist">
+            <button role="tab" id="tabBatch" aria-selected="true" onclick="switchTab('batch')">Whole season</button>
+            <button role="tab" id="tabSingle" aria-selected="false" onclick="switchTab('single')">One episode</button>
+        </div>
+        <div class="env" title="{{ 'ffmpeg runs the conversion' if env.ok else 'Install ffmpeg and restart the server' }}">
+            <span class="dot{{ '' if env.ok else ' bad' }}"></span><span>{{ env.label }}</span>
+        </div>
+    </header>
 
-    <!-- Header -->
-    <div class="mb-6 flex justify-between items-center">
-        <h1 class="text-2xl font-bold text-blue-400">Series Sync Tool <span class="text-xs text-gray-500 ml-2">Web
-                Edition</span></h1>
+    <!-- ================= WHOLE SEASON ================= -->
+    <div id="batchTab" class="shell">
+        <aside class="panel rail">
+            <section>
+                <div class="eyebrow">Sources</div>
+                <div class="field">
+                    <label for="videoDir"><span class="lane v">V</span>Take the picture from</label>
+                    <div class="path"><input id="videoDir" placeholder="{{ ex.video_dir }}" spellcheck="false"><button onclick="openBrowser('videoDir')" title="Browse" aria-label="Browse video folder" data-icon="folder"></button></div>
+                </div>
+                <div class="field">
+                    <label for="audioDir"><span class="lane a">A</span>Take the sound from</label>
+                    <div class="path"><input id="audioDir" placeholder="{{ ex.audio_dir }}" spellcheck="false"><button onclick="openBrowser('audioDir')" title="Browse" aria-label="Browse audio folder" data-icon="folder"></button></div>
+                </div>
+                <div class="field">
+                    <label for="outDir"><span class="lane o">OUT</span>Save synced files to</label>
+                    <div class="path"><input id="outDir" placeholder="{{ ex.out_dir }}" spellcheck="false"><button onclick="openBrowser('outDir')" title="Browse" aria-label="Browse output folder" data-icon="folder"></button></div>
+                </div>
+                <div class="field">
+                    <label for="seriesName">File name prefix <span class="hint">(optional)</span></label>
+                    <input class="text" id="seriesName" placeholder="Desperate Housewives" spellcheck="false">
+                    <div class="hint mono" id="namePreview"></div>
+                </div>
+            </section>
+            <section>
+                <div class="eyebrow">Line up by</div>
+                <div class="modes">
+                    <label class="mode"><input type="radio" name="alignMode" value="smart" checked><b>Scene matching <span class="tag">Best</span></b><span>Follows the picture through the whole episode. Fixes ad breaks of different lengths.</span></label>
+                    <label class="mode"><input type="radio" name="alignMode" value="video"><b>First black frame</b><span>One shift for the whole episode, from the opening black.</span></label>
+                    <label class="mode"><input type="radio" name="alignMode" value="audio"><b>First silence</b><span>One shift, from the first quiet moment in each sound track.</span></label>
+                    <label class="mode"><input type="radio" name="alignMode" value="none"><b>Don't shift</b><span>Both start at 0:00. Only the speed is corrected.</span></label>
+                </div>
+            </section>
+            <section>
+                <label class="switch" for="overwriteChk"><span>Replace files that are already synced</span><input type="checkbox" id="overwriteChk"></label>
+            </section>
+        </aside>
+
+        <main class="panel stage">
+            <div class="stage-head">
+                <h2>Episodes</h2>
+                <div class="counts" id="counts"></div>
+                <div class="actions">
+                    <button class="btn" id="btnScan" onclick="scanMatches()"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>Scan folders</button>
+                    <button class="btn primary" id="btnSync" onclick="startSync()" disabled>Sync episodes</button>
+                    <button class="btn danger hidden" id="btnCancel" onclick="cancelSync()">Stop</button>
+                </div>
+            </div>
+            <div class="progress hidden" id="progress">
+                <div class="progress-row"><span id="progLabel">Starting…</span><span class="mono" id="progCount"></span></div>
+                <div class="bar"><i id="progBar"></i></div>
+            </div>
+            <div class="table-wrap">
+                <table>
+                    <colgroup><col class="c-chk"><col><col><col><col class="c-map"><col class="c-status"></colgroup>
+                    <thead><tr><th class="chk"><input type="checkbox" id="chkAll" aria-label="Select all" checked onchange="toggleAll(this.checked)"></th><th>Episode</th><th>Picture from</th><th>Sound from</th><th>Sync map</th><th>Status</th></tr></thead>
+                    <tbody id="matchesList"></tbody>
+                </table>
+            </div>
+            <div class="log" id="batchLog">
+                <div class="log-head" onclick="this.parentElement.classList.toggle('open')"><span class="eyebrow">Log</span><span class="last truncate" id="logConsoleLast"></span>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div>
+                <div class="log-body" id="logConsole"></div>
+            </div>
+        </main>
     </div>
 
-    <!-- Tabs -->
-    <div class="flex gap-4 mb-6 border-b border-slate-700">
-        <button onclick="switchTab('batch')" id="tabBatch"
-            class="px-4 py-2 text-blue-400 border-b-2 border-blue-400 font-semibold focus:outline-none transition-colors">
-            Batch Mode (Series)
-        </button>
-        <button onclick="switchTab('single')" id="tabSingle"
-            class="px-4 py-2 text-gray-400 border-b-2 border-transparent hover:text-gray-200 font-semibold focus:outline-none transition-colors">
-            Single File Mode
-        </button>
+    <!-- ================= ONE EPISODE ================= -->
+    <div id="singleTab" class="single hidden">
+        <section class="panel">
+            <div class="card-body">
+                <div class="eyebrow">Files</div>
+                <div class="field">
+                    <label for="singleVideoFile"><span class="lane v">V</span>Take the picture from</label>
+                    <div class="path"><input id="singleVideoFile" placeholder="{{ ex.video_file }}" spellcheck="false"><button onclick="openBrowser('singleVideoFile', true)" title="Browse" aria-label="Browse video file" data-icon="folder"></button></div>
+                </div>
+                <div class="field">
+                    <label for="singleAudioFile"><span class="lane a">A</span>Take the sound from</label>
+                    <div class="path"><input id="singleAudioFile" placeholder="{{ ex.audio_file }}" spellcheck="false"><button onclick="openBrowser('singleAudioFile', true)" title="Browse" aria-label="Browse audio file" data-icon="folder"></button></div>
+                </div>
+                <div class="row2">
+                    <div class="field">
+                        <label for="singleOutDir"><span class="lane o">OUT</span>Save to folder</label>
+                        <div class="path"><input id="singleOutDir" placeholder="{{ ex.save_dir }}" spellcheck="false"><button onclick="openBrowser('singleOutDir')" title="Browse" aria-label="Browse output folder" data-icon="folder"></button></div>
+                    </div>
+                    <div class="field"><label for="singleOutName">File name</label><input class="text mono" id="singleOutName" placeholder="episode_synced.mp4" spellcheck="false"></div>
+                </div>
+                <div class="field">
+                    <span class="label">Line up by</span>
+                    <div class="seg" role="radiogroup" aria-label="Line up by">
+                        <label title="Scene matching: follows the picture through the whole episode"><input type="radio" name="singleAlignMode" value="smart" checked>Scenes</label>
+                        <label title="One shift, from the opening black frames"><input type="radio" name="singleAlignMode" value="video">Black frame</label>
+                        <label title="One shift, from the first silence"><input type="radio" name="singleAlignMode" value="audio">Silence</label>
+                        <label title="No shift; only the speed is corrected"><input type="radio" name="singleAlignMode" value="none">None</label>
+                    </div>
+                </div>
+                <label class="switch" for="singleOverwrite"><span>Replace the file if it exists</span><input type="checkbox" id="singleOverwrite" checked></label>
+                <button class="btn primary" id="btnSingleSync" onclick="startSingleSync()">Sync this episode</button>
+                <button class="btn danger hidden" id="btnSingleCancel" onclick="cancelSync()">Stop</button>
+            </div>
+        </section>
+        <section class="panel">
+            <div class="card-body">
+                <div class="result-head"><div class="eyebrow">Result</div><span id="singleChip"></span><span class="hint" id="singleTook" style="margin-left:auto"></span></div>
+                <div id="singleResult"><div class="placeholder">Pick the two files and press <b>Sync this episode</b>. The sync map appears here when it's done.</div></div>
+                <div class="log open" id="singleLog">
+                    <div class="log-head" onclick="this.parentElement.classList.toggle('open')"><span class="eyebrow">Log</span><span class="last truncate" id="singleLogConsoleLast"></span>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div>
+                    <div class="log-body" id="singleLogConsole"></div>
+                </div>
+            </div>
+        </section>
     </div>
-
-    <!-- Batch Tab -->
-    <div id="batchTab" class="flex flex-col flex-1 min-h-0">
-        <!-- Inputs -->
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
-            <div>
-                <label class="block text-sm font-medium mb-1 text-gray-400">Video Source Directory</label>
-                <div class="flex gap-2">
-                    <input type="text" id="videoDir"
-                        class="w-full p-2 rounded input-dark focus:outline-none focus:border-blue-500"
-                        placeholder="{{ ex.video_dir }}">
-                    <button onclick="openBrowser('videoDir')"
-                        class="bg-slate-700 hover:bg-slate-600 px-3 rounded text-sm">Browse</button>
-                </div>
-            </div>
-            <div>
-                <label class="block text-sm font-medium mb-1 text-gray-400">Audio Source Directory</label>
-                <div class="flex gap-2">
-                    <input type="text" id="audioDir"
-                        class="w-full p-2 rounded input-dark focus:outline-none focus:border-blue-500"
-                        placeholder="{{ ex.audio_dir }}">
-                    <button onclick="openBrowser('audioDir')"
-                        class="bg-slate-700 hover:bg-slate-600 px-3 rounded text-sm">Browse</button>
-                </div>
-            </div>
-            <div>
-                <label class="block text-sm font-medium mb-1 text-gray-400">Output Directory</label>
-                <div class="flex gap-2">
-                    <input type="text" id="outDir"
-                        class="w-full p-2 rounded input-dark focus:outline-none focus:border-blue-500"
-                        placeholder="{{ ex.out_dir }}">
-                    <button onclick="openBrowser('outDir')"
-                        class="bg-slate-700 hover:bg-slate-600 px-3 rounded text-sm">Browse</button>
-                </div>
-            </div>
-            <div>
-                <label class="block text-sm font-medium mb-1 text-gray-400">Series Name / Prefix
-                    (Optional)</label>
-                <input type="text" id="seriesName"
-                    class="w-full p-2 rounded input-dark focus:outline-none focus:border-blue-500"
-                    placeholder="e.g. My Series">
-            </div>
-        </div>
-
-        <!-- Progress Bar -->
-        <div id="progressContainer" class="hidden mb-4">
-            <div class="flex justify-between items-center mb-1 text-xs font-semibold">
-                <span class="text-blue-300 animate-pulse">Processing...</span>
-                <span id="progressText" class="text-white">0%</span>
-            </div>
-            <div class="bg-slate-700 rounded-full h-1.5 overflow-hidden border border-slate-600">
-                <div id="progressBar"
-                    class="bg-blue-500 h-full w-0 transition-all duration-300 ease-out shadow-[0_0_10px_rgba(59,130,246,0.5)]">
-                </div>
-            </div>
-        </div>
-
-        <!-- Controls -->
-        <div class="flex gap-4 mb-4 items-center">
-            <button onclick="scanMatches()" id="btnScan"
-                class="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded font-semibold transition">
-                Scan Matches
-            </button>
-            <button id="btnSync" onclick="startSync()"
-                class="bg-green-600 hover:bg-green-700 text-white px-6 py-2 rounded font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed"
-                disabled>
-                Start Sync
-            </button>
-            <button id="btnCancel" onclick="cancelSync()"
-                class="hidden bg-red-600 hover:bg-red-700 text-white px-6 py-2 rounded font-semibold transition ml-2">
-                Cancel Sync
-            </button>
-            <label class="flex items-center gap-2 cursor-pointer select-none text-gray-400 hover:text-white transition">
-                <input type="checkbox" id="overwriteChk"
-                    class="rounded bg-slate-700 border-slate-600 text-blue-500 focus:ring-offset-slate-900">
-                <span>Overwrite existing files</span>
-            </label>
-
-            <div class="h-6 w-px bg-slate-700 mx-2"></div>
-
-            <label class="flex items-center gap-2 text-gray-400">
-                <span class="text-sm">Alignment:</span>
-                <select id="alignMode"
-                    class="bg-slate-700 border-slate-600 rounded p-1 text-sm focus:outline-none focus:border-blue-500">
-                    <option value="video">Video (Blackdetect)</option>
-                    <option value="audio">Audio (Silencedetect)</option>
-                    <option value="none">None (Manual)</option>
-                </select>
-            </label>
-        </div>
-
-        <!-- Main Content: Table & Logs -->
-        <div class="flex-1 flex min-h-0" id="mainContainer">
-
-            <!-- Table (Flex Grow) -->
-            <div class="flex-1 bg-slate-800 rounded-lg border border-slate-700 flex flex-col min-w-[200px]">
-                <!-- Header -->
-                <div id="tableHeader"
-                    class="p-3 border-b border-slate-700 font-bold bg-slate-900 rounded-t-lg match-grid text-sm">
-                    <!-- Checkbox (Fixed 40px) -->
-                    <div class="header-cell justify-center">
-                        <input type="checkbox" checked onclick="toggleAll(this)">
-                    </div>
-
-                    <!-- Tag -->
-                    <div class="header-cell">
-                        Tag
-                        <div class="col-resizer" onmousedown="startResizeCol(event, 1)"></div>
-                    </div>
-
-                    <!-- Video -->
-                    <div class="header-cell">
-                        Video File
-                        <div class="col-resizer" onmousedown="startResizeCol(event, 2)"></div>
-                    </div>
-
-                    <!-- Audio -->
-                    <div class="header-cell">
-                        Audio File
-                        <div class="col-resizer" onmousedown="startResizeCol(event, 3)"></div>
-                    </div>
-
-                    <!-- Status -->
-                    <div class="header-cell">
-                        Status
-                        <div class="col-resizer" onmousedown="startResizeCol(event, 4)"></div>
-                    </div>
-                </div>
-
-                <div id="matchesList" class="overflow-y-auto flex-1 p-2 space-y-1">
-                    <div class="text-center text-gray-500 mt-10 italic">No matches scanned yet...</div>
-                </div>
-            </div>
-
-            <!-- Resizer Handle (Panel) -->
-            <div id="resizer"
-                class="w-2 cursor-col-resize hover:bg-blue-500/50 bg-transparent transition-colors flex items-center justify-center group flex-none">
-                <div class="w-0.5 h-8 bg-slate-600 group-hover:bg-blue-400 rounded"></div>
-            </div>
-
-            <!-- Logs (Resizable width) -->
-            <div id="logPanel" class="bg-black rounded-lg border border-slate-700 flex flex-col font-mono text-xs"
-                style="width: 33%;">
-                <div class="p-2 bg-slate-900 border-b border-slate-700 text-gray-400 font-bold">Log Console
-                </div>
-                <div id="logConsole" class="flex-1 overflow-y-auto p-2 text-green-400 whitespace-pre-wrap">
-                </div>
-            </div>
-        </div>
-    </div>
-    <!-- End Batch Tab -->
-
-    <!-- Single Tab -->
-    <div id="singleTab" class="hidden flex-col flex-1 min-h-0">
-        <div class="grid grid-cols-1 gap-6 max-w-3xl mx-auto w-full mt-10">
-
-            <div class="bg-slate-800 p-6 rounded-lg border border-slate-700">
-                <h3 class="text-lg font-bold text-blue-400 mb-4 border-b border-slate-700 pb-2">1. Select Inputs
-                </h3>
-
-                <div class="mb-4">
-                    <label class="block text-sm font-medium mb-1 text-gray-400">Video Source File</label>
-                    <div class="flex gap-2">
-                        <input type="text" id="singleVideoFile"
-                            class="w-full p-2 rounded input-dark focus:outline-none focus:border-blue-500"
-                            placeholder="{{ ex.video_file }}">
-                        <button onclick="openBrowser('singleVideoFile', true)"
-                            class="bg-slate-700 hover:bg-slate-600 px-3 rounded text-sm">Browse</button>
-                    </div>
-                </div>
-
-                <div class="mb-4">
-                    <label class="block text-sm font-medium mb-1 text-gray-400">Audio Source File</label>
-                    <div class="flex gap-2">
-                        <input type="text" id="singleAudioFile"
-                            class="w-full p-2 rounded input-dark focus:outline-none focus:border-blue-500"
-                            placeholder="{{ ex.audio_file }}">
-                        <button onclick="openBrowser('singleAudioFile', true)"
-                            class="bg-slate-700 hover:bg-slate-600 px-3 rounded text-sm">Browse</button>
-                    </div>
-                </div>
-            </div>
-
-            <div class="bg-slate-800 p-6 rounded-lg border border-slate-700">
-                <h3 class="text-lg font-bold text-blue-400 mb-4 border-b border-slate-700 pb-2">2. Output
-                    Settings</h3>
-
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-                    <div>
-                        <label class="block text-sm font-medium mb-1 text-gray-400">Output Directory</label>
-                        <div class="flex gap-2">
-                            <input type="text" id="singleOutDir"
-                                class="w-full p-2 rounded input-dark focus:outline-none focus:border-blue-500"
-                                placeholder="{{ ex.save_dir }}">
-                            <button onclick="openBrowser('singleOutDir')"
-                                class="bg-slate-700 hover:bg-slate-600 px-3 rounded text-sm">Browse</button>
-                        </div>
-                    </div>
-                    <div>
-                        <label class="block text-sm font-medium mb-1 text-gray-400">Output Filename</label>
-                        <input type="text" id="singleOutName"
-                            class="w-full p-2 rounded input-dark focus:outline-none focus:border-blue-500"
-                            placeholder="output.mp4">
-                    </div>
-                </div>
-
-                <div class="flex items-center gap-4 mb-4">
-                    <label
-                        class="flex items-center gap-2 cursor-pointer select-none text-gray-400 hover:text-white transition">
-                        <input type="checkbox" id="singleOverwrite"
-                            class="rounded bg-slate-700 border-slate-600 text-blue-500 focus:ring-offset-slate-900">
-                        <span class="text-sm">Overwrite if exists</span>
-                    </label>
-
-                    <label class="flex items-center gap-2 text-gray-400">
-                        <span class="text-sm">Alignment:</span>
-                        <select id="singleAlignMode"
-                            class="bg-slate-700 border-slate-600 rounded p-1 text-sm focus:outline-none focus:border-blue-500">
-                            <option value="video">Video (Blackdetect)</option>
-                            <option value="audio">Audio (Silencedetect)</option>
-                            <option value="none">None (Manual)</option>
-                        </select>
-                    </label>
-                </div>
-
-                <div class="flex gap-2">
-                    <button id="btnSingleSync" onclick="startSingleSync()"
-                        class="flex-1 bg-green-600 hover:bg-green-700 text-white py-3 rounded font-bold text-lg transition shadow-lg">
-                        Sync File
-                    </button>
-                    <button id="btnSingleCancel" onclick="cancelSync()"
-                        class="hidden bg-red-600 hover:bg-red-700 text-white py-3 px-6 rounded font-bold text-lg transition shadow-lg">
-                        Cancel
-                    </button>
-                </div>
-            </div>
-
-            <!-- Single Log -->
-            <div class="bg-black rounded-lg border border-slate-700 flex flex-col font-mono text-xs h-40">
-                <div class="p-2 bg-slate-900 border-b border-slate-700 text-gray-400 font-bold">Single Mode Log
-                </div>
-                <div id="singleLogConsole" class="flex-1 overflow-y-auto p-2 text-green-400 whitespace-pre-wrap">
-                </div>
-            </div>
-        </div>
-    </div>
+</div>
 
     <!-- File Browser Modal -->
-    <div id="browserModal" class="fixed inset-0 bg-black/60 backdrop-blur-sm hidden flex items-center justify-center z-50 p-4"
-        onmousedown="if (event.target === this) closeBrowser()">
-        <div class="fb-window bg-slate-900 rounded-xl border border-slate-700 shadow-2xl w-full max-w-5xl h-[82vh] flex flex-col overflow-hidden"
-            role="dialog" aria-modal="true" aria-labelledby="fbTitle">
-
-            <!-- Title bar -->
-            <div class="flex items-center justify-between px-4 py-2.5 border-b border-slate-800">
-                <div class="flex items-center gap-2">
-                    <span class="text-amber-400" data-icon="folder"></span>
-                    <h3 id="fbTitle" class="font-semibold text-slate-100 text-sm">Select folder</h3>
-                </div>
+    <div id="browserModal" class="fb-overlay hidden" onmousedown="if (event.target === this) closeBrowser()">
+        <div class="fb-window" role="dialog" aria-modal="true" aria-labelledby="fbTitle">
+            <div class="fb-bar">
+                <div class="fb-title"><span data-icon="folder"></span><h3 id="fbTitle">Select folder</h3></div>
                 <button onclick="closeBrowser()" class="fb-icon-btn" title="Close (Esc)" data-icon="close"></button>
             </div>
-
-            <!-- Toolbar: navigation, address bar, search -->
-            <div class="flex items-center gap-1.5 px-3 py-2 border-b border-slate-800">
+            <div class="fb-bar">
                 <button id="fbBack" onclick="fbGoHistory(-1)" class="fb-icon-btn" title="Back (Alt+Left)" data-icon="back"></button>
                 <button id="fbFwd" onclick="fbGoHistory(1)" class="fb-icon-btn" title="Forward (Alt+Right)" data-icon="forward"></button>
                 <button id="fbUp" onclick="fbGoUp()" class="fb-icon-btn" title="Up one level (Backspace)" data-icon="up"></button>
                 <button onclick="fbRefresh()" class="fb-icon-btn" title="Refresh (F5)" data-icon="refresh"></button>
-
-                <div id="fbAddress" class="fb-address flex-1 min-w-0 h-9 ml-1 flex items-center rounded-md bg-slate-800 border border-slate-700 hover:border-slate-500 cursor-text"
-                    onclick="fbEditAddress(event)" title="Click to type a path (Ctrl+L)">
-                    <div id="fbCrumbs" class="fb-crumbs flex items-center min-w-0 overflow-x-auto px-1"></div>
-                    <input id="fbAddressInput" class="hidden w-full h-full bg-transparent px-3 text-sm text-slate-100 outline-none"
-                        spellcheck="false" autocomplete="off" placeholder="Type or paste a path and press Enter">
+                <div id="fbAddress" class="fb-address" onclick="fbEditAddress(event)" title="Click to type a path (Ctrl+L)">
+                    <div id="fbCrumbs" class="fb-crumbs"></div>
+                    <input id="fbAddressInput" class="hidden" spellcheck="false" autocomplete="off" placeholder="Type or paste a path and press Enter">
                 </div>
-
-                <div class="relative w-48 lg:w-60 ml-1">
-                    <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" data-icon="search"></span>
-                    <input id="fbSearch" type="search" placeholder="Filter (Ctrl+F)" autocomplete="off" spellcheck="false"
-                        class="w-full h-9 pl-8 pr-2 rounded-md bg-slate-800 border border-slate-700 text-sm text-slate-100 outline-none focus:border-blue-500">
+                <div class="fb-search">
+                    <span data-icon="search"></span>
+                    <input id="fbSearch" type="search" placeholder="Filter (Ctrl+F)" autocomplete="off" spellcheck="false">
                 </div>
             </div>
-
-            <!-- Body: sidebar + listing -->
-            <div class="flex flex-1 min-h-0">
-                <aside id="fbSidebar" class="w-52 shrink-0 border-r border-slate-800 overflow-y-auto py-2 hidden md:block"></aside>
-
-                <section class="flex-1 flex flex-col min-w-0">
-                    <div class="fb-row fb-head">
-                        <span>Name</span><span>Date modified</span><span class="text-right">Size</span>
-                    </div>
-                    <div id="fbList" class="flex-1 overflow-y-auto outline-none relative" tabindex="0"></div>
-                    <div class="flex items-center justify-between gap-4 px-4 py-1.5 border-t border-slate-800 text-xs text-slate-500">
-                        <span id="fbStatus" class="truncate"></span>
-                        <span id="fbError" class="truncate text-red-400"></span>
-                    </div>
+            <div class="fb-body">
+                <aside id="fbSidebar" class="fb-side"></aside>
+                <section class="fb-main">
+                    <div class="fb-row fb-head"><span>Name</span><span>Date modified</span><span class="text-right">Size</span></div>
+                    <div id="fbList" tabindex="0"></div>
+                    <div class="fb-statusbar"><span id="fbStatus" class="truncate"></span><span id="fbError" class="truncate"></span></div>
                 </section>
             </div>
-
-            <!-- Footer -->
-            <div class="flex items-center gap-3 px-4 py-3 border-t border-slate-800 bg-slate-950/40">
-                <label id="fbMediaToggle" class="hidden items-center gap-2 text-sm text-slate-400 select-none cursor-pointer whitespace-nowrap">
-                    <input type="checkbox" id="fbMediaOnly" checked
-                        class="rounded bg-slate-700 border-slate-600 text-blue-500 focus:ring-offset-slate-900">
-                    Media files only
-                </label>
-                <div id="fbSelection" class="flex-1 min-w-0 truncate text-sm text-slate-400 font-mono"></div>
-                <button onclick="closeBrowser()"
-                    class="px-4 py-2 rounded-md text-sm text-slate-300 hover:bg-slate-800 hover:text-white">Cancel</button>
-                <button id="fbConfirm" onclick="fbConfirm()"
-                    class="px-5 py-2 rounded-md text-sm font-semibold bg-blue-600 hover:bg-blue-500 text-white disabled:opacity-40 disabled:cursor-not-allowed">Select folder</button>
+            <div class="fb-footer">
+                <label id="fbMediaToggle" class="hidden"><input type="checkbox" id="fbMediaOnly" checked>Media files only</label>
+                <div id="fbSelection" class="truncate"></div>
+                <button class="btn ghost" onclick="closeBrowser()">Cancel</button>
+                <button class="btn primary" id="fbConfirm" onclick="fbConfirm()">Select folder</button>
             </div>
         </div>
     </div>
 
     <script>
-        let currentMatches = [];
-
-        // --- Tabs ---
-        function switchTab(tab) {
-            const batchTab = document.getElementById('batchTab');
-            const singleTab = document.getElementById('singleTab');
-            const btnBatch = document.getElementById('tabBatch');
-            const btnSingle = document.getElementById('tabSingle');
-
-            if (tab === 'batch') {
-                batchTab.classList.remove('hidden');
-                batchTab.classList.add('flex');
-                singleTab.classList.add('hidden');
-                singleTab.classList.remove('flex');
-
-                btnBatch.className = "px-4 py-2 text-blue-400 border-b-2 border-blue-400 font-semibold focus:outline-none transition-colors";
-                btnSingle.className = "px-4 py-2 text-gray-400 border-b-2 border-transparent hover:text-gray-200 font-semibold focus:outline-none transition-colors";
-            } else {
-                batchTab.classList.add('hidden');
-                batchTab.classList.remove('flex');
-                singleTab.classList.remove('hidden');
-                singleTab.classList.add('flex');
-
-                btnSingle.className = "px-4 py-2 text-blue-400 border-b-2 border-blue-400 font-semibold focus:outline-none transition-colors";
-                btnBatch.className = "px-4 py-2 text-gray-400 border-b-2 border-transparent hover:text-gray-200 font-semibold focus:outline-none transition-colors";
-            }
-        }
-
         // --- File Browser ---
         const FB_DRIVES = '::drives';
         const FB_VIDEO_EXT = new Set(['mkv', 'mp4', 'avi', 'mov', 'm4v', 'webm', 'ts', 'm2ts', 'mts', 'wmv', 'flv', 'mpg', 'mpeg', 'vob', '3gp', 'ogv']);
@@ -869,448 +874,414 @@
         });
 
         // --- Main Logic ---
+        const $ = id => document.getElementById(id);
+        const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const fmtTime = t => {
+            t = Math.max(0, Math.round(t));
+            const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t % 60;
+            return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0');
+        };
+        const fmtShift = x => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(2) + ' s';
+        const fmtTook = ms => { const s = Math.round(ms / 1000); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`; };
 
-        // Helper for logging
-        function log(msg, target = 'logConsole') {
-            const consoleEl = document.getElementById(target);
-            const div = document.createElement('div');
-            const time = new Date().toLocaleTimeString();
-            div.textContent = `[${time}] ${msg}`;
-            consoleEl.appendChild(div);
-            consoleEl.scrollTop = consoleEl.scrollHeight;
+        let matches = [];          // [{tag, video_file, audio_file, exists, on, state, status, report, stage}]
+        let openTag = null;        // episode whose sync map is expanded
+        let running = false;
+
+        // --- Tabs ---
+        function switchTab(tab) {
+            $('tabBatch').setAttribute('aria-selected', tab === 'batch');
+            $('tabSingle').setAttribute('aria-selected', tab === 'single');
+            $('batchTab').classList.toggle('hidden', tab !== 'batch');
+            $('singleTab').classList.toggle('hidden', tab !== 'single');
+            store('tab', tab);
         }
+
+        // --- Remember settings in this browser (safe if storage is blocked) ---
+        const SAVED_FIELDS = ['videoDir', 'audioDir', 'outDir', 'seriesName', 'singleVideoFile', 'singleAudioFile', 'singleOutDir', 'singleOutName'];
+        function store(k, v) { try { localStorage.setItem('ss:' + k, v); } catch { } }
+        function load(k) { try { return localStorage.getItem('ss:' + k); } catch { return null; } }
+        function restoreSettings() {
+            SAVED_FIELDS.forEach(id => { const v = load(id); if (v) $(id).value = v; });
+            ['alignMode', 'singleAlignMode'].forEach(name => {
+                const v = load(name), el = v && document.querySelector(`input[name="${name}"][value="${v}"]`);
+                if (el) el.checked = true;
+            });
+            if (load('overwrite') === '1') $('overwriteChk').checked = true;
+            if (load('tab') === 'single') switchTab('single');
+        }
+        SAVED_FIELDS.forEach(id => $(id).addEventListener('change', () => store(id, $(id).value.trim())));
+        document.querySelectorAll('input[name="alignMode"], input[name="singleAlignMode"]').forEach(r =>
+            r.addEventListener('change', () => store(r.name, r.value)));
+        $('overwriteChk').addEventListener('change', () => { store('overwrite', $('overwriteChk').checked ? '1' : '0'); renderMatches(); });
+        $('seriesName').addEventListener('input', renderMatches);
+
+        const modeOf = name => document.querySelector(`input[name="${name}"]:checked`).value;
+        const outName = tag => { const p = $('seriesName').value.trim(); return `${p ? p + ' ' + tag : tag}.mp4`; };
+
+        // --- Log ---
+        function logClass(msg) {
+            if (/^=+$/.test(msg)) return 'dim';
+            if (/^(Processing:|Alignment Mode|Syncing|Scanned|Found)/.test(msg)) return 'hl';
+            if (/(^Success|All tasks completed|^Done)/.test(msg)) return 'ok';
+            if (/(Failed|Error|error|crashed|not found|denied)/.test(msg)) return 'err';
+            if (/(Warning|Stopped|cancel|Skipping|Another sync job)/i.test(msg)) return 'warn';
+            return '';
+        }
+        function log(msg, target = 'logConsole') {
+            const el = $(target);
+            const div = document.createElement('div');
+            const t = document.createElement('span'); t.className = 't'; t.textContent = new Date().toTimeString().slice(0, 8);
+            const m = document.createElement('span'); m.className = logClass(msg); m.textContent = msg;
+            div.append(t, m);
+            el.appendChild(div);
+            el.scrollTop = el.scrollHeight;
+            if (!/^=+$/.test(msg)) $(target + 'Last').textContent = msg;
+        }
+
+        // --- Sync map ---
+        // A segment's offset d: picture at time t plays the sound from (output) time t + d.
+        // Where d drops between parts, the sound file's ad break is shorter -> silence was added;
+        // where it rises, the sound file has extra material there -> that sound was skipped.
+        function gaps(rep) {
+            return rep.segments.map((s, i) => i ? rep.segments[i - 1].offset - s.offset : 0);
+        }
+        function miniMap(rep) {
+            if (!rep) return '<span class="mini-none">—</span>';
+            const D = rep.duration, g = gaps(rep);
+            const tip = rep.segments.map(s => `${fmtTime(s.start)}–${fmtTime(s.end)}  ${fmtShift(s.offset)}`).join('\n');
+            return `<div class="mini" title="${esc(tip)}">` +
+                rep.segments.map((s, i) => `<i class="seg${i % 2 ? ' alt' : ''}" style="left:${s.start / D * 100}%;width:${(s.end - s.start) / D * 100}%"></i>`).join('') +
+                rep.segments.map((s, i) => Math.abs(g[i]) >= 0.04 ? `<i class="gap${g[i] < 0 ? ' cut' : ''}" style="left:${s.start / D * 100}%"></i>` : '').join('') + '</div>';
+        }
+        function bigMap(rep) {
+            const D = rep.duration, g = gaps(rep);
+            const step = D > 5400 ? 900 : D > 1800 ? 300 : D > 600 ? 120 : 60;
+            const ticks = [];
+            for (let t = 0; t < D - step * 0.4; t += step) ticks.push(`<span style="left:${t / D * 100}%">${fmtTime(t)}</span>`);
+            ticks.push(`<span style="left:100%;transform:translateX(-100%)">${fmtTime(D)}</span>`);
+            const parts = rep.segments.map(s => `<div class="part" style="left:calc(${s.start / D * 100}% + 1px);width:calc(${(s.end - s.start) / D * 100}% - 2px)" title="${fmtTime(s.start)}–${fmtTime(s.end)}: sound shifted ${fmtShift(s.offset)}"><em>${fmtShift(s.offset)}</em></div>`).join('');
+            const marks = rep.segments.map((s, i) => Math.abs(g[i]) >= 0.04
+                ? `<div class="silence${g[i] < 0 ? ' cut' : ''}" style="left:${s.start / D * 100}%" title="${g[i] > 0 ? `${g[i].toFixed(2)} s of silence added` : `${(-g[i]).toFixed(2)} s of sound skipped`} at ${fmtTime(s.start)}"></div>` : '').join('');
+            const cards = rep.segments.length < 2 ? '' : '<div class="parts-list">' + rep.segments.map((s, i) => {
+                const note = i === 0 ? '<span class="hint">Start of episode</span>'
+                    : g[i] >= 0.04 ? `<span class="note">Ad break ${g[i].toFixed(2)} s shorter in the sound file: silence added</span>`
+                    : g[i] <= -0.04 ? `<span class="note cut">Sound file has ${(-g[i]).toFixed(2)} s more here: skipped</span>`
+                    : '<span class="hint">Same timing as before</span>';
+                return `<div class="part-card"><span class="mono">Part ${i + 1} · ${fmtTime(s.start)} – ${fmtTime(s.end)}</span><b>${fmtShift(s.offset)}</b>${note}</div>`;
+            }).join('') + '</div>';
+            const added = g.filter(x => x >= 0.04).length, skipped = g.filter(x => x <= -0.04).length;
+            const legend = `<div class="legend"><span><i style="background:var(--audio)"></i>Sound shift in each part</span>` +
+                (added ? `<span><i style="background:var(--accent)"></i>Silence added at an ad break</span>` : '') +
+                (skipped ? `<span><i style="background:var(--warn)"></i>Extra sound skipped</span>` : '') + '</div>';
+            return `<div class="detail-grid">
+                <div class="map">
+                    <div class="lbl"><span class="lane v">V</span>Picture</div><div class="track v"></div>
+                    <div class="lbl"><span class="lane a">A</span>Sound</div><div class="track">${parts}${marks}</div>
+                    <div class="ruler">${ticks.join('')}</div>
+                </div>${legend}${cards}</div>`;
+        }
+        function reportFacts(rep) {
+            const g = gaps(rep);
+            return {
+                breaks: g.filter(x => Math.abs(x) >= 0.04).length,
+                silence: g.filter(x => x > 0).reduce((a, b) => a + b, 0),
+                speed: rep.tempo !== 1 ? '×' + rep.tempo.toFixed(3) : 'none',
+                score: rep.segments.some(s => s.score != null) ? Math.min(...rep.segments.map(s => s.score ?? 1)).toFixed(2) : null,
+            };
+        }
+
+        // --- Status chips ---
+        const doneLabel = m => {
+            const n = m.report ? m.report.segments.length : 1;
+            return `✓ Synced${n > 1 ? ' · ' + n + ' parts' : ''}`;
+        };
+        function chip(m) {
+            const t = esc(m.status || '');
+            switch (m.state) {
+                case 'running': return `<span class="chip run"><span class="spin"></span>${esc(m.stage || 'Starting')}</span>`;
+                case 'done': return `<span class="chip ok" title="${t}">${doneLabel(m)}</span>`;
+                case 'failed': return `<span class="chip err" title="${t}">Failed</span>`;
+                case 'skipped': return `<span class="chip skip" title="${t}">Already synced</span>`;
+                case 'stopped': return `<span class="chip skip">Stopped</span>`;
+            }
+            if (!m.on) return m.exists ? `<span class="chip skip">Already synced</span>` : `<span class="chip skip">Skipped</span>`;
+            if (m.exists) return $('overwriteChk').checked ? `<span class="chip warn">Will replace</span>`
+                : `<span class="chip skip" title="Turn on “Replace files that are already synced” to redo it">Exists · will skip</span>`;
+            return running ? `<span class="chip queued">Waiting</span>` : `<span class="chip queued">Ready</span>`;
+        }
+
+        // --- Episode table ---
+        function renderMatches() {
+            const body = $('matchesList');
+            body.replaceChildren();
+            const first = matches[0] ? matches[0].tag : 'S01E01';
+            $('namePreview').textContent = '→ ' + outName(first);
+
+            if (!matches.length) {
+                body.innerHTML = `<tr class="empty-row"><td colspan="6">Pick the picture and sound folders, then press <b>Scan folders</b>.<br>Episodes are paired by their number, like S01E01.</td></tr>`;
+            }
+            matches.forEach((m, idx) => {
+                const tr = document.createElement('tr');
+                tr.className = 'ep' + (m.on || m.state === 'running' || m.state === 'done' ? '' : ' off') + (openTag === m.tag ? ' open' : '');
+                tr.innerHTML = `<td class="chk"><input type="checkbox" ${m.on ? 'checked' : ''} ${running ? 'disabled' : ''} aria-label="Include ${esc(m.tag)}"></td>
+                    <td><div class="ep-tag">${esc(m.tag)}</div><div class="ep-out truncate" title="Saved as ${esc(outName(m.tag))}">→ ${esc(outName(m.tag))}</div></td>
+                    <td><div class="file truncate" title="${esc(m.video_file)}">${esc(m.video_file)}</div></td>
+                    <td><div class="file truncate" title="${esc(m.audio_file)}">${esc(m.audio_file)}</div></td>
+                    <td>${miniMap(m.report)}</td><td>${chip(m)}</td>`;
+                const cb = tr.querySelector('input');
+                cb.addEventListener('click', ev => ev.stopPropagation());
+                cb.addEventListener('change', () => { m.on = cb.checked; renderMatches(); });
+                tr.addEventListener('click', () => { openTag = openTag === m.tag ? null : m.tag; renderMatches(); });
+                body.appendChild(tr);
+
+                if (openTag === m.tag) {
+                    const d = document.createElement('tr');
+                    d.className = 'detail';
+                    let html;
+                    if (m.report) {
+                        const f = reportFacts(m.report);
+                        html = `<div class="detail-head"><span>Length <b class="mono">${fmtTime(m.report.duration)}</b></span><span>Speed fix <b class="mono">${f.speed}</b></span>` +
+                            (f.score ? `<span>Match quality <b class="mono">${f.score}</b></span>` : '') +
+                            (m.took ? `<span>Took <b class="mono">${fmtTook(m.took)}</b></span>` : '') + `</div>` + bigMap(m.report);
+                    } else if (m.state === 'failed') {
+                        html = `<span class="chip err">Failed</span> <span class="hint">${esc(m.status)}. The log below has the details.</span>`;
+                    } else if (m.state === 'skipped') {
+                        html = `<span class="hint">${esc(m.status)}. Turn on “Replace files that are already synced” to redo it.</span>`;
+                    } else {
+                        html = `<span class="hint">The sync map appears here after this episode is synced.</span>`;
+                    }
+                    d.innerHTML = `<td colspan="6">${html}</td>`;
+                    body.appendChild(d);
+                }
+            });
+
+            const sel = matches.filter(m => m.on).length, done = matches.filter(m => m.state === 'done').length;
+            $('counts').innerHTML = matches.length
+                ? `<span><b>${matches.length}</b> pair${matches.length > 1 ? 's' : ''} found</span><span><b>${sel}</b> selected</span>` + (done ? `<span><b>${done}</b> synced</span>` : '')
+                : '';
+            $('btnSync').textContent = running ? 'Syncing…' : sel ? `Sync ${sel} episode${sel > 1 ? 's' : ''}` : 'Sync episodes';
+            $('btnSync').disabled = running || !sel;
+            $('btnScan').disabled = running;
+            $('chkAll').checked = matches.length > 0 && matches.every(m => m.on);
+            $('chkAll').disabled = running;
+        }
+
+        function toggleAll(on) { matches.forEach(m => m.on = on); renderMatches(); }
 
         async function scanMatches() {
-            const vid = document.getElementById('videoDir').value;
-            const aud = document.getElementById('audioDir').value;
-            const out = document.getElementById('outDir').value;
-            const series = document.getElementById('seriesName').value;
-
-            if (!vid || !aud) {
-                log("Please enter input directories.");
-                return;
-            }
-
-            log("Scanning...");
-            document.getElementById('btnScan').disabled = true;
-
+            const vid = $('videoDir').value.trim(), aud = $('audioDir').value.trim();
+            if (!vid || !aud) { log('Choose both the picture folder and the sound folder first.'); openLog('batchLog'); return; }
+            $('btnScan').disabled = true;
             try {
                 const res = await fetch('/api/scan', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        video_dir: vid,
-                        audio_dir: aud,
-                        out_dir: out,
-                        series_name: series
-                    })
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ video_dir: vid, audio_dir: aud, out_dir: $('outDir').value.trim(), series_name: $('seriesName').value.trim() })
                 });
                 const data = await res.json();
-
-                if (data.error) {
-                    log("Error: " + data.error);
-                } else {
-                    currentMatches = data.matches;
-                    renderMatches();
-                    log(`Found ${currentMatches.length} matches.`);
-                    document.getElementById('btnSync').disabled = currentMatches.length === 0;
+                if (data.error) { log('Scan failed: ' + data.error + '. Check that both folders exist.'); openLog('batchLog'); }
+                else {
+                    matches = data.matches.map(m => ({ ...m, on: !m.exists, state: 'ready', status: '', report: null }));
+                    openTag = null;
+                    const ex = matches.filter(m => m.exists).length;
+                    log(`Found ${matches.length} pair${matches.length === 1 ? '' : 's'}` + (ex ? `, ${ex} already synced (unticked)` : '') + '.');
                 }
-            } catch (e) {
-                log("Error scanning: " + e);
-            }
-            document.getElementById('btnScan').disabled = false;
+            } catch (e) { log('Could not reach the server. Is it still running?'); openLog('batchLog'); }
+            renderMatches();
         }
+        function openLog(id) { $(id).classList.add('open'); }
 
-        function renderMatches() {
-            const list = document.getElementById('matchesList');
-            list.innerHTML = '';
-
-            if (currentMatches.length === 0) {
-                list.innerHTML = '<div class="text-center text-gray-500 mt-10 italic">No matches found.</div>';
-                return;
-            }
-
-            currentMatches.forEach((m, idx) => {
-                const row = document.createElement('div');
-                row.className = "match-grid text-sm p-2 hover:bg-slate-700 rounded items-center border-b border-slate-700/50";
-                row.id = `row-${m.tag}`;
-
-                let originalStatusText = "Pending";
-                let originalStatusClass = "text-gray-500";
-
-                if (m.exists) {
-                    originalStatusText = "Pending (Exists)";
-                    originalStatusClass = "text-orange-400";
-                }
-
-                // Auto-unselect if exists
-                const isChecked = !m.exists;
-
-                let displayStatus = isChecked ? originalStatusText : "Skipped";
-                let displayClass = isChecked ? originalStatusClass : "text-slate-600";
-
-                if (!isChecked) {
-                    row.classList.add("opacity-50");
-                }
-
-                row.innerHTML = `
-                    <div class="text-center">
-                        <input type="checkbox" class="match-chk" data-idx="${idx}" ${isChecked ? 'checked' : ''} onchange="updateRowState('${m.tag}', this.checked)">
-                    </div>
-                    <div class="font-mono text-blue-300 overflow-hidden text-ellipsis whitespace-nowrap">${m.tag}</div>
-                    <div class="truncate text-gray-400" title="${m.video_file}">${m.video_file}</div>
-                    <div class="truncate text-gray-400" title="${m.audio_file}">${m.audio_file}</div>
-                    <div class="font-semibold ${displayClass} status-cell overflow-hidden text-ellipsis whitespace-nowrap" data-original-text="${originalStatusText}" data-original-class="${originalStatusClass}">${displayStatus}</div>
-                `;
-                list.appendChild(row);
+        // --- Streaming a sync job: LOG:/STATUS: lines ---
+        async function streamJob(payload, onLine) {
+            const response = await fetch('/api/sync', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
             });
-        }
-
-        function updateRowState(tag, checked) {
-            const row = document.getElementById(`row-${tag}`);
-            const cell = row.querySelector('.status-cell');
-            if (!checked) {
-                cell.textContent = "Skipped";
-                cell.className = "font-semibold text-slate-600 status-cell overflow-hidden text-ellipsis whitespace-nowrap";
-                row.classList.add("opacity-50");
-            } else {
-                // Restore original state if available, effectively "Pending" or "Pending (Exists)"
-                // We'll read from data attributes or just re-calculate
-                const origText = cell.getAttribute('data-original-text') || "Pending";
-                const origClass = cell.getAttribute('data-original-class') || "text-gray-500";
-
-                cell.textContent = origText;
-                cell.className = `font-semibold ${origClass} status-cell overflow-hidden text-ellipsis whitespace-nowrap`;
-                row.classList.remove("opacity-50");
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            let buf = '';
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                buf += decoder.decode(value, { stream: true });
+                const lines = buf.split('\n');
+                buf = lines.pop();                 // keep a half-received line for the next chunk
+                lines.filter(l => l.trim()).forEach(onLine);
             }
+            if (buf.trim()) onLine(buf);
+        }
+        function parseLine(line) {
+            if (line.startsWith('STATUS: ')) { try { return { status: JSON.parse(line.slice(8)) }; } catch { return {}; } }
+            return { log: line.startsWith('LOG: ') ? line.slice(5) : line };
+        }
+        // What the tool is doing right now, read from its log
+        const STAGES = [
+            [/^Scene matching: reading/, 'Reading pictures', .15],
+            [/^Scene matching: comparing/, 'Matching scenes', .45],
+            [/^Alignment Mode: (VIDEO|AUDIO)/, 'Finding the start', .2],
+            [/^Executing ffmpeg/, 'Writing file', .6],
+        ];
+        function stageOf(msg) { for (const [re, label, frac] of STAGES) if (re.test(msg)) return { label, frac }; return null; }
+        function applyStatus(m, s) {
+            m.status = s.status;
+            if (s.status === 'Processing...') { m.state = 'running'; m.stage = 'Starting'; m.frac = .05; m.t0 = Date.now(); return; }
+            m.took = m.t0 ? Date.now() - m.t0 : null;
+            if (s.status.startsWith('Done')) { m.state = 'done'; m.report = s.report || null; }
+            else if (s.status.startsWith('Skipped')) m.state = 'skipped';
+            else if (s.status === 'Cancelled') m.state = 'stopped';
+            else m.state = 'failed';
         }
 
         async function startSync() {
-            const video_dir = document.getElementById('videoDir').value;
-            const audio_dir = document.getElementById('audioDir').value;
-            const out_dir = document.getElementById('outDir').value;
-            const series_name = document.getElementById('seriesName').value;
-            const overwrite = document.getElementById('overwriteChk').checked;
-            const align_mode = document.getElementById('alignMode').value;
+            const out_dir = $('outDir').value.trim();
+            if (!out_dir) { log('Choose where to save the synced files first.'); openLog('batchLog'); return; }
+            const items = matches.filter(m => m.on);
+            if (!items.length) return;
+            const align_mode = modeOf('alignMode');
 
-            if (!out_dir) {
-                log("Please set Output Directory.");
-                return;
-            }
-
-            // Filter selected items
-            const checkboxes = document.querySelectorAll('.match-chk:checked');
-            const itemsToSync = Array.from(checkboxes).map(cb => currentMatches[cb.dataset.idx]);
-
-            if (itemsToSync.length === 0) {
-                log("No items selected.");
-                return;
-            }
-
-            log(`Starting sync for ${itemsToSync.length} items...`);
-            document.getElementById('btnSync').classList.add('hidden');
-            document.getElementById('btnScan').disabled = true;
-            document.getElementById('btnCancel').classList.remove('hidden');
-            document.querySelectorAll('input[type="checkbox"]').forEach(el => el.disabled = true);
-
-            // Init Progress
-            const progressContainer = document.getElementById('progressContainer');
-            const progressBar = document.getElementById('progressBar');
-            const progressText = document.getElementById('progressText');
-
-            progressContainer.classList.remove('hidden');
-            progressBar.style.width = '0%';
-            progressText.textContent = '0%';
-
-            let completedCount = 0;
-            const totalCount = itemsToSync.length;
-
-            const payload = {
-                video_dir, audio_dir, out_dir, series_name, overwrite, align_mode,
-                items: itemsToSync
+            running = true;
+            items.forEach(m => { m.state = 'waiting'; m.report = null; m.stage = ''; });
+            $('btnCancel').classList.remove('hidden');
+            $('progress').classList.remove('hidden');
+            openLog('batchLog');
+            let finished = 0, current = null;
+            const total = items.length;
+            const progress = () => {
+                const frac = current ? current.frac || 0 : 0;
+                $('progBar').style.width = Math.min(100, (finished + frac) / total * 100) + '%';
+                $('progCount').textContent = `${Math.min(finished + 1, total)} of ${total}`;
+                $('progLabel').innerHTML = current ? `<b class="mono">${esc(current.tag)}</b> · ${esc(current.stage)}…` : 'Finishing…';
             };
+            renderMatches(); progress();
 
             try {
-                const response = await fetch('/api/sync', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload)
-                });
-
-                const reader = response.body.getReader();
-                const decoder = new TextDecoder();
-
-                while (true) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-
-                    const chunk = decoder.decode(value);
-                    const lines = chunk.split('\n');
-
-                    for (const line of lines) {
-                        if (!line.trim()) continue;
-
-                        if (line.startsWith("STATUS: ")) {
-                            const jsonStr = line.substring(8);
-                            try {
-                                const statusData = JSON.parse(jsonStr);
-                                updateStatus(statusData);
-
-                                // Update Progress if status indicates completion
-                                // "Done...", "Failed...", "Skipped..."
-                                if (statusData.status.startsWith("Done") ||
-                                    statusData.status.startsWith("Failed") ||
-                                    statusData.status.startsWith("Skipped")) {
-
-                                    completedCount++;
-                                    let pct = Math.round((completedCount / totalCount) * 100);
-                                    if (pct > 100) pct = 100; // safety
-                                    progressBar.style.width = pct + '%';
-                                    progressText.textContent = pct + '%';
-                                }
-                            } catch (e) { console.error(e); }
-                        } else if (line.startsWith("LOG: ")) {
-                            log(line.substring(5));
-                        } else {
-                            log(line);
-                        }
+                await streamJob({
+                    video_dir: $('videoDir').value.trim(), audio_dir: $('audioDir').value.trim(), out_dir,
+                    series_name: $('seriesName').value.trim(), overwrite: $('overwriteChk').checked, align_mode,
+                    items: items.map(m => ({ tag: m.tag, video_file: m.video_file, audio_file: m.audio_file }))
+                }, line => {
+                    const p = parseLine(line);
+                    if (p.status) {
+                        const m = matches.find(x => x.tag === p.status.tag); if (!m) return;
+                        applyStatus(m, p.status);
+                        if (m.state === 'running') { current = m; openTag = m.tag; }
+                        else { finished++; if (current === m) current = null; }
+                        renderMatches(); progress();
+                    } else if (p.log != null) {
+                        log(p.log);
+                        const st = current && stageOf(p.log);
+                        if (st) { current.stage = st.label; current.frac = st.frac; renderMatches(); progress(); }
                     }
-                }
+                });
             } catch (e) {
-                log("Error during sync: " + e);
+                log('Lost contact with the server: ' + e);
             } finally {
-                log("Batch job finished.");
-                document.getElementById('btnSync').classList.remove('hidden');
-                document.getElementById('btnSync').disabled = false;
-                document.getElementById('btnScan').disabled = false;
-                document.getElementById('btnCancel').classList.add('hidden');
-                document.querySelectorAll('input[type="checkbox"]').forEach(el => el.disabled = false);
+                running = false;
+                matches.forEach(m => { if (m.state === 'waiting' || m.state === 'running') m.state = 'stopped'; if (m.state === 'done') m.on = false; });
+                $('btnCancel').classList.add('hidden');
+                $('progBar').style.width = '100%';
+                setTimeout(() => { if (!running) { $('progress').classList.add('hidden'); $('progBar').style.width = '0'; } }, 1500);
+                renderMatches();
+            }
+        }
 
-                // Finish progress bar visual
-                progressBar.style.width = '100%';
-                progressText.textContent = '100%';
+        // --- One episode ---
+        const baseName = p => p.split(/[\\/]/).pop();
+        $('singleVideoFile').addEventListener('change', () => {
+            const name = $('singleOutName'), v = $('singleVideoFile').value.trim();
+            if (v && (!name.value.trim() || name.dataset.auto === '1')) {
+                name.value = baseName(v).replace(/\.[^.]+$/, '') + '.mp4';
+                name.dataset.auto = '1';
+                store('singleOutName', name.value);
+            }
+        });
+        $('singleOutName').addEventListener('input', () => { $('singleOutName').dataset.auto = '0'; });
 
-                setTimeout(() => {
-                    progressContainer.classList.add('hidden');
-                    progressBar.style.width = '0%';
-                    progressText.textContent = '0%';
-                }, 3000);
+        function renderSingle(state, report, status, took) {
+            const chipEl = $('singleChip'), res = $('singleResult');
+            $('singleTook').textContent = took ? 'took ' + fmtTook(took) : '';
+            if (state === 'running') {
+                chipEl.innerHTML = `<span class="chip run"><span class="spin"></span>${esc(status)}</span>`;
+                res.innerHTML = `<div class="placeholder">Working on it. Scene matching takes a few minutes per episode.</div>`;
+            } else if (state === 'done') {
+                const n = report ? report.segments.length : 1;
+                chipEl.innerHTML = `<span class="chip ok" title="${esc(status)}">✓ Synced${n > 1 ? ' · ' + n + ' parts' : ''}</span>`;
+                if (!report) { res.innerHTML = ''; return; }
+                const f = reportFacts(report);
+                res.innerHTML = `<div class="detail-grid"><div class="summary">
+                    <div class="stat"><span>Length</span><b>${fmtTime(report.duration)}</b></div>
+                    <div class="stat"><span>Speed fix</span><b>${f.speed}</b></div>
+                    <div class="stat"><span>${report.segments.length > 1 ? 'Ad breaks fixed' : 'Sound shift'}</span><b>${report.segments.length > 1 ? f.breaks : fmtShift(report.segments[0].offset)}</b></div>
+                    <div class="stat"><span>Silence added</span><b>${f.silence.toFixed(1)} s</b></div>
+                </div>${bigMap(report)}</div>`;
+            } else if (state === 'failed') {
+                chipEl.innerHTML = `<span class="chip err">Failed</span>`;
+                res.innerHTML = `<div class="placeholder">${esc(status)}. The log below has the details.</div>`;
+            } else if (state === 'skipped') {
+                chipEl.innerHTML = `<span class="chip skip">Already exists</span>`;
+                res.innerHTML = `<div class="placeholder">The output file already exists. Turn on “Replace the file if it exists” to redo it.</div>`;
+            } else if (state === 'stopped') {
+                chipEl.innerHTML = `<span class="chip skip">Stopped</span>`;
+                res.innerHTML = `<div class="placeholder">Stopped. The unfinished file was removed.</div>`;
             }
         }
 
         async function startSingleSync() {
-            const vFile = document.getElementById('singleVideoFile').value;
-            const aFile = document.getElementById('singleAudioFile').value;
-            const oDir = document.getElementById('singleOutDir').value;
-            const oName = document.getElementById('singleOutName').value;
-            const overwrite = document.getElementById('singleOverwrite').checked;
-            const align_mode = document.getElementById('singleAlignMode').value;
-
+            const vFile = $('singleVideoFile').value.trim(), aFile = $('singleAudioFile').value.trim();
+            const oDir = $('singleOutDir').value.trim(), oName = $('singleOutName').value.trim();
             if (!vFile || !aFile || !oDir || !oName) {
-                log("Please select all inputs and specify output directory & filename.", 'singleLogConsole');
+                log('Choose both files, a folder to save to and a file name first.', 'singleLogConsole');
                 return;
             }
+            let fullPath = oDir;
+            if (!fullPath.endsWith('/') && !fullPath.endsWith('\\')) fullPath += fullPath.includes('\\') ? '\\' : '/';
+            fullPath += oName;
 
-            // Simple join logic - handle trailing slash
-            let fullPath = oDir.trim();
-            if (!fullPath.endsWith('/') && !fullPath.endsWith('\\')) {
-                fullPath += fullPath.includes('\\') ? '\\' : '/';
-            }
-            fullPath += oName.trim();
-
-            log(`Starting Single Sync...`, 'singleLogConsole');
-            log(`Video: ${vFile}`, 'singleLogConsole');
-            log(`Audio: ${aFile}`, 'singleLogConsole');
-            log(`Output: ${fullPath}`, 'singleLogConsole');
-
-            document.getElementById('btnSingleSync').classList.add('hidden');
-            document.getElementById('btnSingleCancel').classList.remove('hidden');
-
-            // Construct payload
-            const payload = {
-                video_dir: "",
-                audio_dir: "",
-                out_dir: "",
-                series_name: "Single_Job",
-                overwrite: overwrite,
-                align_mode: align_mode,
-                items: [{
-                    tag: "Single",
-                    video_file: vFile,
-                    audio_file: aFile,
-                    output_path: fullPath
-                }]
-            };
+            log(`Saving to ${fullPath}`, 'singleLogConsole');
+            $('btnSingleSync').classList.add('hidden');
+            $('btnSingleCancel').classList.remove('hidden');
+            const t0 = Date.now();
+            let state = 'running', stage = 'Starting', report = null, status = '';
+            renderSingle(state, null, stage);
 
             try {
-                const response = await fetch('/api/sync', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload)
-                });
-
-                const reader = response.body.getReader();
-                const decoder = new TextDecoder();
-
-                while (true) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-
-                    const chunk = decoder.decode(value);
-                    const lines = chunk.split('\n');
-
-                    for (const line of lines) {
-                        if (!line.trim()) continue;
-                        if (line.startsWith("LOG: ")) {
-                            log(line.substring(5), 'singleLogConsole');
-                        } else if (line.startsWith("STATUS: ")) {
-                            const jsonStr = line.substring(8);
-                            try {
-                                const d = JSON.parse(jsonStr);
-                                log(`STATUS: ${d.status}`, 'singleLogConsole');
-                            } catch (e) { }
-                        }
+                await streamJob({
+                    video_dir: '', audio_dir: '', out_dir: '', series_name: 'Single_Job',
+                    overwrite: $('singleOverwrite').checked, align_mode: modeOf('singleAlignMode'),
+                    items: [{ tag: 'Single', video_file: vFile, audio_file: aFile, output_path: fullPath }]
+                }, line => {
+                    const p = parseLine(line);
+                    if (p.status) {
+                        if (p.status.status === 'Processing...') return;
+                        const m = {}; applyStatus(m, p.status);
+                        state = m.state; report = m.report; status = p.status.status;
+                        renderSingle(state, report, status, Date.now() - t0);
+                    } else if (p.log != null) {
+                        log(p.log, 'singleLogConsole');
+                        const st = state === 'running' && stageOf(p.log);
+                        if (st) renderSingle('running', null, st.label);
                     }
-                }
+                });
             } catch (e) {
-                log("Error: " + e, 'singleLogConsole');
+                log('Lost contact with the server: ' + e, 'singleLogConsole');
             } finally {
-                document.getElementById('btnSingleSync').classList.remove('hidden');
-                document.getElementById('btnSingleSync').disabled = false;
-                document.getElementById('btnSingleCancel').classList.add('hidden');
-                log("Job Finished.", 'singleLogConsole');
+                if (state === 'running') renderSingle('stopped');
+                $('btnSingleSync').classList.remove('hidden');
+                $('btnSingleCancel').classList.add('hidden');
             }
         }
-
 
         async function cancelSync() {
             try {
-                const res = await fetch('/api/cancel', { method: 'POST' });
-                const data = await res.json();
-                log("Cancellation signal sent: " + data.message);
-                log("Cancellation signal sent: " + data.message, 'singleLogConsole');
+                await fetch('/api/cancel', { method: 'POST' });
+                const msg = 'Stopping after the current step…';
+                log(msg); log(msg, 'singleLogConsole');
             } catch (e) {
-                log("Error sending cancellation: " + e);
+                log('Could not reach the server to stop the job: ' + e);
             }
         }
 
-        function updateStatus(data) {
-            const row = document.getElementById(`row-${data.tag}`);
-            if (row) {
-                const cell = row.querySelector('.status-cell');
-                cell.textContent = data.status;
-
-                // Color mapping
-                if (data.color === 'yellow') cell.className = "font-semibold text-yellow-500 status-cell overflow-hidden text-ellipsis whitespace-nowrap";
-                if (data.color === 'green') cell.className = "font-semibold text-green-400 status-cell overflow-hidden text-ellipsis whitespace-nowrap";
-                if (data.color === 'red') cell.className = "font-semibold text-red-400 status-cell overflow-hidden text-ellipsis whitespace-nowrap";
-                if (data.color === 'gray') cell.className = "font-semibold text-slate-500 status-cell overflow-hidden text-ellipsis whitespace-nowrap";
-            }
-        }
-
-
-
-        function toggleAll(source) {
-            document.querySelectorAll('.match-chk').forEach(cb => {
-                cb.checked = source.checked;
-                // Trigger change event manually to update status
-                updateRowState(currentMatches[cb.dataset.idx].tag, cb.checked);
-            });
-        }
-
-        // --- Panel Resizer Logic ---
-        function initPanelResizer() {
-            const resizer = document.getElementById('resizer');
-            const logPanel = document.getElementById('logPanel');
-            const container = document.getElementById('mainContainer');
-
-            resizer.addEventListener('mousedown', function (e) {
-                e.preventDefault();
-                document.addEventListener('mousemove', resize);
-                document.addEventListener('mouseup', stopResize);
-                document.body.style.cursor = 'col-resize';
-            });
-
-            function resize(e) {
-                // Calculate new width for Log Panel
-                // We want to set width based on distance from RIGHT edge
-                const containerRect = container.getBoundingClientRect();
-                const newLogWidth = containerRect.right - e.clientX;
-
-                // Constraints (min 100px, max 80% of container)
-                if (newLogWidth > 100 && newLogWidth < containerRect.width - 200) {
-                    logPanel.style.width = newLogWidth + 'px';
-                }
-            }
-
-            function stopResize() {
-                document.removeEventListener('mousemove', resize);
-                document.removeEventListener('mouseup', stopResize);
-                document.body.style.cursor = 'default';
-            }
-        }
-
-        initPanelResizer();
-
-        // --- Column Resizer Logic ---
-        let currentHeaderCol = -1;
-        let startX = 0;
-        let startWidth = 0;
-
-        // Default widths: 40px, 100px, 1.5fr, 1.5fr, 100px
-        // We'll convert to pixels on first drag for precision or use px defaults
-
-        function startResizeCol(e, colIndex) {
-            e.preventDefault();
-            e.stopPropagation(); // Prevent panel resizer from activating
-            currentHeaderCol = colIndex;
-            startX = e.clientX;
-
-            // Get current computed columns
-            const header = document.getElementById('tableHeader');
-            const computerStyle = window.getComputedStyle(header);
-            const cols = computerStyle.gridTemplateColumns.split(' ');
-
-            // The colIndex corresponds to the array index (0-based)
-            startWidth = parseFloat(cols[colIndex]);
-
-            document.addEventListener('mousemove', resizeCol);
-            document.addEventListener('mouseup', stopResizeCol);
-            document.body.style.cursor = 'col-resize';
-        }
-
-        function resizeCol(e) {
-            const diff = e.clientX - startX;
-            const newW = Math.max(50, startWidth + diff); // Min width 50px
-
-            // Update the CSS rule for .match-grid
-            const header = document.getElementById('tableHeader');
-            const cols = window.getComputedStyle(header).gridTemplateColumns.split(' ');
-
-            cols[currentHeaderCol] = newW + "px";
-
-            const newTemplate = cols.join(" ");
-
-            updateGridStyle(newTemplate);
-        }
-
-        function stopResizeCol() {
-            document.removeEventListener('mousemove', resizeCol);
-            document.removeEventListener('mouseup', stopResizeCol);
-            document.body.style.cursor = 'default';
-            currentHeaderCol = -1;
-        }
-
-        function updateGridStyle(template) {
-            // Look for our dynamic style tag
-            let styleEl = document.getElementById('dynamic-grid-style');
-            if (!styleEl) {
-                styleEl = document.createElement('style');
-                styleEl.id = 'dynamic-grid-style';
-                document.head.appendChild(styleEl);
-            }
-            styleEl.innerHTML = `.match-grid { grid-template-columns: ${template} !important; }`;
-        }
+        restoreSettings();
+        renderMatches();
     </script>
 </body>
 

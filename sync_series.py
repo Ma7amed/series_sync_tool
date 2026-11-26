@@ -20,6 +20,8 @@ TEXT_SUB_CODECS = {"subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text"}
 # Audio codecs that can be stream-copied into an MP4 without re-encoding
 MP4_AUDIO_COPY = {"aac", "mp3", "ac3", "eac3", "alac", "opus", "flac"}
 
+ALIGN_MODES = ("video", "audio", "smart", "none")
+
 # How long a lead-in difference must be before we bother correcting it (seconds)
 MIN_OFFSET = 0.15
 
@@ -58,13 +60,22 @@ def probe(path: Path) -> dict:
     """
     out = run_ffprobe([
         "-show_entries",
-        "format=duration:stream=index,codec_type,codec_name,channels,avg_frame_rate,r_frame_rate"
+        "format=duration:stream=index,codec_type,codec_name,channels,channel_layout,sample_rate,"
+        "avg_frame_rate,r_frame_rate,start_time"
         ":stream_disposition=attached_pic",
         "-of", "json",
         str(path),
     ])
     data = json.loads(out or "{}")
-    info = {"duration": 0.0, "fps": 0.0, "audio": [], "subs": []}
+    # vstart: when the main video track starts (s). Audio tracks may start later (MP4 edit lists).
+    info = {"duration": 0.0, "fps": 0.0, "vstart": 0.0, "audio": [], "subs": []}
+
+    def _start(s):
+        try:
+            return float(s.get("start_time") or 0.0)
+        except ValueError:
+            return 0.0
+
     try:
         info["duration"] = float(data.get("format", {}).get("duration") or 0.0)
     except ValueError:
@@ -75,8 +86,15 @@ def probe(path: Path) -> dict:
             if (s.get("disposition") or {}).get("attached_pic"):
                 continue  # cover art, not real video
             info["fps"] = _parse_rate(s.get("avg_frame_rate")) or _parse_rate(s.get("r_frame_rate"))
+            info["vstart"] = _start(s)
         elif kind == "audio":
-            info["audio"].append({"codec": s.get("codec_name", ""), "channels": s.get("channels") or 2})
+            info["audio"].append({
+                "codec": s.get("codec_name", ""),
+                "channels": s.get("channels") or 2,
+                "layout": s.get("channel_layout") or "",
+                "sample_rate": int(s.get("sample_rate") or 48000),
+                "start": _start(s),
+            })
         elif kind == "subtitle":
             info["subs"].append({"index": s.get("index"), "codec": s.get("codec_name", "")})
     return info
@@ -212,6 +230,14 @@ class SyncProcessor:
     def process_pair(self, tag: str, video_path: Path, audio_path: Path, out_path: Path, overwrite: bool = True, align_mode: str = "video") -> str:
         self.log("=" * 60)
         self.log(f"Processing: {tag}")
+        self.last_report = None      # filled on success: what was done, for the web page's sync map
+        self._smart_segments = None
+
+        if align_mode not in ALIGN_MODES:
+            # Never silently fall into another mode (an outdated server once treated "smart" as "video")
+            self.log(f"Unknown alignment mode '{align_mode}'. Known modes: {', '.join(ALIGN_MODES)}. "
+                     "If you just updated the tool, restart the server.")
+            return f"Failed: Unknown mode '{align_mode}'"
 
         if out_path.exists() and not overwrite:
             self.log(f"Output file exists: {out_path.name}")
@@ -261,7 +287,24 @@ class SyncProcessor:
         durations_equiv = abs(dur_vid - dur_aud_norm) < (0.01 if tempo == 1.0 else 0.15)
 
         offset = 0.0
-        if align_mode == "none":
+        pieces = None  # Smart mode with several segments: piecewise audio plan
+        smart_done = False
+        if align_mode == "smart":
+            kind, value = self._smart_align(video_path, audio_path, vinfo, ainfo, tempo, dur_aud)
+            if kind == "cancelled":
+                return "Cancelled"
+            if kind == "error":
+                return f"Failed: {value}"
+            if kind == "pieces":
+                pieces, smart_done = value, True
+            elif kind == "offset":
+                offset, smart_done = value, True
+            else:  # fallback to a simpler mode
+                align_mode = value
+
+        if smart_done:
+            pass
+        elif align_mode == "none":
             self.log("Alignment Mode: NONE -> no lead-in correction.")
         elif durations_equiv:
             self.log("Durations match -> no lead-in correction needed.")
@@ -296,29 +339,40 @@ class SyncProcessor:
         a0 = ainfo["audio"][0]
 
         cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(video_path)]
-        if trim_src > 0:
-            cmd += ["-ss", f"{trim_src:.3f}"]
-        cmd += ["-i", str(audio_path)]
-
-        cmd += ["-map", "0:V"]  # real video stream(s), not cover art
-
         filters, parts = [], []
         if tempo != 1.0:
-            filters.append(f"atempo={tempo:.6f}")
             parts.append(f"Speed x{tempo:.4f}")
             self.log(f"Correcting speed (atempo={tempo:.6f})")
-        if delay > 0:
-            filters.append(f"adelay=delays={round(delay * 1000)}:all=1")
-            parts.append(f"Delayed {delay:.2f}s")
-            self.log(f"Delaying audio by {delay:.3f}s.")
-        if trim_src > 0:
-            parts.append(f"Trimmed {trim_src:.2f}s")
-            self.log(f"Trimming {trim_src:.3f}s from start of audio source.")
 
-        if filters:
-            cmd += ["-filter_complex", f"[1:a:0]{','.join(filters)}[aout]", "-map", "[aout]"]
+        if pieces is not None:
+            # Smart mode: rebuild the audio from slices of the audio source plus silences
+            inputs, graph = self._piecewise_audio(audio_path, pieces, tempo, a0,
+                                                  video_vstart=vinfo["vstart"], source_vstart=ainfo["vstart"])
+            cmd += inputs
+            cmd += ["-map", "0:V", "-filter_complex", graph, "-map", "[aout]"]
+            n_audio = sum(1 for p in pieces if p[0] == "audio")
+            parts.append(f"Scene-matched {n_audio} parts")
+            filters.append("piecewise")  # forces re-encoding below
         else:
-            cmd += ["-map", "1:a:0"]
+            if trim_src > 0:
+                cmd += ["-ss", f"{trim_src:.3f}"]
+            cmd += ["-i", str(audio_path)]
+            cmd += ["-map", "0:V"]  # real video stream(s), not cover art
+
+            if tempo != 1.0:
+                filters.append(f"atempo={tempo:.6f}")
+            if delay > 0:
+                filters.append(f"adelay=delays={round(delay * 1000)}:all=1")
+                parts.append(f"Delayed {delay:.2f}s")
+                self.log(f"Delaying audio by {delay:.3f}s.")
+            if trim_src > 0:
+                parts.append(f"Trimmed {trim_src:.2f}s")
+                self.log(f"Trimming {trim_src:.3f}s from start of audio source.")
+
+            if filters:
+                cmd += ["-filter_complex", f"[1:a:0]{','.join(filters)}[aout]", "-map", "[aout]"]
+            else:
+                cmd += ["-map", "1:a:0"]
 
         can_copy_audio = is_mkv or a0["codec"] in MP4_AUDIO_COPY
         if filters or trim_src > 0 or not can_copy_audio:
@@ -385,7 +439,96 @@ class SyncProcessor:
             return f"Failed: {e}"
 
         self.log("Success.")
+        segs = self._smart_segments or [{"start": 0.0, "end": dur_vid, "offset": offset, "score": None}]
+        self.last_report = {
+            "mode": "smart" if smart_done else align_mode,
+            "duration": round(dur_vid, 3),
+            "tempo": round(tempo, 6),
+            "segments": [{"start": round(g["start"], 3), "end": round(min(g["end"], dur_vid), 3),
+                          "offset": round(g["offset"], 3),
+                          "score": None if g.get("score") is None else round(float(g["score"]), 3)}
+                         for g in segs],
+        }
         return f"Done ({', '.join(parts)})"
+
+    def _smart_align(self, video_path, audio_path, vinfo, ainfo, tempo, dur_aud):
+        """
+        Scene matching. Returns one of:
+          ("pieces", [...])     several segments -> piecewise audio
+          ("offset", seconds)   one constant offset (same meaning as the simple modes)
+          ("fallback", mode)    can't use smart mode here; use this simpler mode instead
+          ("error", message) / ("cancelled", None)
+        """
+        if not ainfo["fps"]:
+            mode = "audio" if vinfo["audio"] else "none"
+            self.log(f"Smart mode matches the picture, but the audio source has none. Falling back to {mode.upper()} alignment.")
+            return "fallback", mode
+        try:
+            import scene_align
+        except ImportError:
+            return "error", ("Smart mode needs numpy, which this Python doesn't have. "
+                             f"Install it with: \"{sys.executable}\" -m pip install numpy  (then restart the server)")
+
+        self.log("Alignment Mode: SMART (scene matching)")
+        try:
+            segments, warnings = scene_align.analyze(video_path, audio_path, tempo, self.log,
+                                                     self.cancel_event, video_fps=vinfo["fps"])
+        except scene_align.Cancelled:
+            return "cancelled", None
+        except scene_align.AlignError as e:
+            self.log(f"Scene matching failed: {e}")
+            return "error", "Scene matching failed"
+        if self._cancelled():
+            return "cancelled", None
+
+        for w in warnings:
+            self.log(f"Warning: {w}")
+        self._smart_segments = segments
+        pieces = scene_align.plan_pieces(segments, tempo, dur_aud / tempo)
+        for line in scene_align.describe(segments, pieces):
+            self.log(line)
+
+        if len(segments) == 1:
+            off = segments[0]["offset"]
+            return "offset", (off if abs(off) >= 0.04 else 0.0)  # below one frame: leave as is
+        return "pieces", pieces
+
+    def _piecewise_audio(self, audio_path: Path, pieces, tempo: float, a0: dict,
+                         video_vstart: float = 0.0, source_vstart: float = 0.0):
+        """ffmpeg inputs + filter graph that glue audio slices and silences into one track [aout].
+
+        Piece times are relative to each file's picture start (that's what the fingerprints see).
+        Seeking (-ss) works in file time, and the audio track may start later than the picture
+        (MP4 edit list, e.g. +0.536 s), so both are converted here."""
+        layout = a0.get("layout") or {1: "mono", 2: "stereo", 6: "5.1", 8: "7.1"}.get(int(a0["channels"]), "stereo")
+        rate = int(a0.get("sample_rate") or 48000)
+        fmt = f"aresample={rate},aformat=sample_fmts=fltp:sample_rates={rate}:channel_layouts={layout}"
+        speed = f"atempo={tempo:.6f}," if tempo != 1.0 else ""
+        audio_start = float(a0.get("start") or 0.0)
+        if video_vstart > 0.001:  # output audio starts at 0, the copied picture at video_vstart
+            pieces = [("silence", video_vstart)] + list(pieces)
+        inputs, chains, labels = [], [], []
+        n_input = 1  # input 0 is the video
+        for i, p in enumerate(pieces):
+            if p[0] == "audio":
+                _, src_start, src_dur, out_dur = p
+                src_file = source_vstart + src_start
+                # If the slice begins before the audio track does, keep that lead-in as silence
+                # (otherwise resetting timestamps below would pull the audio early).
+                lead = max(0.0, audio_start - src_file)
+                pad = f"adelay=delays={round(lead * 1000)}:all=1," if lead > 0.0005 else ""
+                # read a little extra, then cut to the exact length so pieces never drift
+                inputs += ["-ss", f"{max(0.0, src_file):.6f}", "-t", f"{src_dur + 0.1:.6f}", "-i", str(audio_path)]
+                fade = min(0.01, out_dur / 4)  # tiny fades avoid clicks at the joins
+                chains.append(
+                    f"[{n_input}:a:0]asetpts=PTS-STARTPTS,{pad}{speed}{fmt},afade=t=in:d={fade:.4f},"
+                    f"apad,atrim=end={out_dur:.6f},afade=t=out:st={out_dur - fade:.6f}:d={fade:.4f}[p{i}]")
+                n_input += 1
+            else:
+                chains.append(f"anullsrc=r={rate}:cl={layout},{fmt},atrim=end={p[1]:.6f}[p{i}]")
+            labels.append(f"[p{i}]")
+        chains.append(f"{''.join(labels)}concat=n={len(labels)}:v=0:a=1[aout]")
+        return inputs, ";".join(chains)
 
     def _cancelled(self) -> bool:
         return bool(self.cancel_event and self.cancel_event.is_set())
@@ -411,8 +554,9 @@ def main():
     parser.add_argument("german_dir", type=Path, help="Directory containing German audio/video files")
     parser.add_argument("output_dir", type=Path, help="Directory to save merged files")
     parser.add_argument("--name", "-n", dest="series_name", help="Series name prefix for output files")
-    parser.add_argument("--align", choices=["video", "audio", "none"], default="video",
-                        help="How to line up the start: by black frames (video), silence (audio), or not at all")
+    parser.add_argument("--align", choices=["video", "audio", "smart", "none"], default="video",
+                        help="How to line up: by leading black frames (video), leading silence (audio), "
+                             "scene matching through the whole file (smart, needs numpy), or not at all")
 
     args = parser.parse_args()
 
