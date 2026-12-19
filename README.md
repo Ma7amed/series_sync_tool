@@ -10,7 +10,9 @@ Have an episode with the picture you want and another one in the language you wa
 Series Sync matches them up, lines the sound up with the picture and writes a new file,
 without re-encoding the video.
 
-[![Download for Windows](https://img.shields.io/badge/Download-Windows%20app-2F62D9?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Ma7amed/series_sync_tool/releases/latest/download/VideoSync.zip)
+[![Download the installer](https://img.shields.io/badge/Download-Windows%20installer-2F62D9?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Ma7amed/series_sync_tool/releases/latest/download/SeriesSync-Setup.exe)
+&nbsp;
+[![Download the portable zip](https://img.shields.io/badge/Portable-zip-7A4CD6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Ma7amed/series_sync_tool/releases/latest/download/VideoSync.zip)
 
 [![Latest release](https://img.shields.io/github/v/release/Ma7amed/series_sync_tool?label=latest&color=7A4CD6)](https://github.com/Ma7amed/series_sync_tool/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/Ma7amed/series_sync_tool/release.yml?label=build)](https://github.com/Ma7amed/series_sync_tool/actions/workflows/release.yml)
@@ -31,15 +33,24 @@ You point it at two folders, for example **Arabic** (the picture you want to kee
 
 ## Download and run (Windows)
 
-1. **[Download VideoSync.zip](https://github.com/Ma7amed/series_sync_tool/releases/latest/download/VideoSync.zip)** and unzip it anywhere.
-2. Open the `VideoSync` folder and double-click **`VideoSync.exe`**.
-3. Your browser opens at `http://127.0.0.1:8000`. Everything runs on your own computer; nothing is uploaded.
-4. To stop it, close the black console window.
+There are two ways to get it. Both include ffmpeg, so there is nothing else to install.
 
-ffmpeg is included, so there is nothing else to install.
+**Installer (recommended)**
+
+1. **[Download SeriesSync-Setup.exe](https://github.com/Ma7amed/series_sync_tool/releases/latest/download/SeriesSync-Setup.exe)** and run it. No admin rights needed: it installs just for you.
+2. Start **Series Sync** from the Start menu (or the desktop shortcut, if you chose one).
+3. To update, run the newer installer. To remove it, use **Settings → Apps**.
+
+**Portable (no installation)**
+
+1. **[Download VideoSync.zip](https://github.com/Ma7amed/series_sync_tool/releases/latest/download/VideoSync.zip)** and unzip it anywhere, for example on a USB stick.
+2. Open the `VideoSync` folder and double-click **`VideoSync.exe`**.
+
+Either way, your browser opens at `http://127.0.0.1:8000`. Everything runs on your own computer;
+nothing is uploaded. To stop the app, close its black console window.
 
 > **"Windows protected your PC"?** The app isn't code-signed (that costs money every year), so
-> SmartScreen doesn't know it yet. Click **More info → Run anyway**. Some antivirus programs also
+> SmartScreen doesn't know it yet. Click **More info → Run anyway** (for the installer and the exe alike). Some antivirus programs also
 > flag apps built with PyInstaller by mistake. If you'd rather not run the exe, [run it from the
 > source code](#run-from-source) instead.
 
@@ -98,6 +109,9 @@ python sync_series.py <video_dir> <audio_dir> <output_dir> --align smart
 .venv-win\Scripts\pip install pyinstaller
 .\build_exe.ps1        # -> dist\VideoSync\VideoSync.exe and dist\VideoSync.zip
 ```
+
+For the installer, install [Inno Setup 6](https://jrsoftware.org/isdl.php) and run
+`ISCC.exe /DAppVersion=1.2.0 installer\SeriesSync.iss` (makes `dist\SeriesSync-Setup.exe`).
 
 Releases are built automatically by GitHub Actions ([`release.yml`](.github/workflows/release.yml)).
 Pushing a tag such as `v1.2.0` builds the app and publishes it as a release.

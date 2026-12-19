@@ -1,8 +1,8 @@
-# Builds the Windows app (VideoSync.zip) on GitHub's machines.
+# Builds the Windows app on GitHub's machines: SeriesSync-Setup.exe (installer) and VideoSync.zip (portable).
 #  - Push a version tag (git tag v1.2.0 && git push origin v1.2.0): builds it and publishes a Release
-#    with VideoSync.zip attached. The README links to the latest one.
+#    with both files attached. The README links to the latest ones.
 #  - Run it by hand (Actions tab > Build Windows app > Run workflow): builds it only; the zip is
-#    kept as a downloadable artifact of that run.
+#    kept as downloadable artifacts of that run.
 name: Build Windows app
 
 on:
@@ -57,15 +57,51 @@ jobs:
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           if (-not $ok) { throw "VideoSync.exe did not answer on port 8000" }
 
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE) { throw "Could not install Inno Setup" } }
+          # v1.2.0 -> 1.2.0; a manual run has no tag
+          $version = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME.TrimStart("v") } else { "0.0.0" }
+          & $iscc "/DAppVersion=$version" installer\SeriesSync.iss
+          if ($LASTEXITCODE) { throw "ISCC failed" }
+
+      - name: Check the installer (install, start, uninstall)
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP "setup.log"
+          Start-Process dist\SeriesSync-Setup.exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/CURRENTUSER", "/LOG=$log" -Wait
+          $dir = Join-Path $env:LOCALAPPDATA "Programs\Series Sync"
+          if (-not (Test-Path "$dir\VideoSync.exe")) { Get-Content $log -Tail 30; throw "Not installed to $dir" }
+          $p = Start-Process "$dir\VideoSync.exe" -PassThru -WindowStyle Hidden
+          $ok = $false
+          foreach ($i in 1..30) {
+            Start-Sleep 1
+            try { if ((Invoke-WebRequest http://127.0.0.1:8000 -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200) { $ok = $true; break } } catch {}
+          }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          if (-not $ok) { throw "The installed VideoSync.exe did not answer on port 8000" }
+          Start-Sleep 2
+          Start-Process "$dir\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait
+          # the uninstaller hands over to a copy of itself in %TEMP%: wait for the files to go
+          foreach ($i in 1..30) { if (-not (Test-Path "$dir\VideoSync.exe")) { break }; Start-Sleep 1 }
+          if (Test-Path "$dir\VideoSync.exe") { throw "Uninstall left VideoSync.exe behind" }
+          Write-Host "Installer OK"
+
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'workflow_dispatch'
         with:
-          name: VideoSync
-          path: dist/VideoSync.zip
+          name: SeriesSync
+          path: |
+            dist/SeriesSync-Setup.exe
+            dist/VideoSync.zip
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
-          files: dist/VideoSync.zip
+          files: |
+            dist/SeriesSync-Setup.exe
+            dist/VideoSync.zip
           generate_release_notes: true
