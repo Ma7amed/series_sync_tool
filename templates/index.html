@@ -184,7 +184,11 @@
         .track.v::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 10px, var(--video-soft) 10px 12px); border-radius: 4px; }
         .track .part { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: var(--audio-soft); box-shadow: inset 0 0 0 1px var(--audio); display: flex; align-items: center; justify-content: center; overflow: hidden; }
         .track .part em { font-style: normal; font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: var(--audio); white-space: nowrap; }
-        .track .silence { position: absolute; top: -4px; bottom: -4px; width: 3px; margin-left: -1.5px; background: var(--accent); border-radius: 2px; }
+        /* where the parts join: added silence is a block as long as the silence; a skip or a jump
+           is an instant, a thin line. All stay inside the sound lane. */
+        .track .silence { position: absolute; top: 0; bottom: 0; min-width: 3px; z-index: 1; border-radius: 2px;
+            background: repeating-linear-gradient(135deg, var(--accent) 0 2px, var(--accent-soft) 2px 5px); box-shadow: inset 0 0 0 1px var(--accent); }
+        .track .silence.cut, .track .silence.jump { width: 3px; margin-left: -1.5px; box-shadow: none; }
         .track .silence.cut { background: var(--warn); }
         .track .silence.jump { background: var(--video); }
         .ruler { position: relative; height: 16px; grid-column: 2; }
@@ -231,7 +235,6 @@
         .stat span { font-size: 11px; color: var(--faint); text-transform: uppercase; letter-spacing: .07em; font-weight: 600; }
         .stat b { font-family: var(--font-mono); font-size: 15px; font-weight: 600; }
         .placeholder { border: 1px dashed var(--line-2); border-radius: 10px; padding: 32px 16px; text-align: center; color: var(--faint); }
-        .single .log { border: 1px solid var(--line); border-radius: 10px; }
 
         /* ---------- App layout ----------
            In a window of desktop size the page behaves like an app, not a web page: it fills the
@@ -245,17 +248,19 @@
             .shell, .single { flex: 1; min-height: 0; align-items: stretch; }
             .shell { grid-template-columns: clamp(300px, 24vw, 380px) minmax(0, 1fr); }
             .single { grid-template-columns: clamp(320px, 28vw, 440px) minmax(0, 1fr); }
-            .rail, .single > .panel { min-height: 0; overflow-y: auto; }
+            .rail { min-height: 0; overflow-y: auto; }
+            .result-panel { min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+            .result-panel .result-scroll { flex: 1; min-height: 0; overflow: auto; }
 
             .stage { min-height: 0; overflow: hidden; container-type: inline-size; }
             .stage .table-wrap { flex: 1; min-height: 0; overflow: auto; }
             .stage thead th { position: sticky; top: 0; z-index: 1; background: var(--panel); }
             .stage table { min-width: 560px; }
-            .stage .log { flex: none; }
-            /* docked at the bottom, the log grows upward: arrow up to open, down to close */
-            .stage .log .log-head svg { transform: rotate(180deg); }
-            .stage .log.open .log-head svg { transform: none; }
-            .stage .log.open .log-body, .single .log.open .log-body { height: clamp(140px, 30vh, 380px); max-height: none; }
+            /* the log is docked at the bottom of both tabs and grows upward: arrow up to open, down to close */
+            .stage .log, .result-panel .log { flex: none; }
+            .stage .log .log-head svg, .result-panel .log .log-head svg { transform: rotate(180deg); }
+            .stage .log.open .log-head svg, .result-panel .log.open .log-head svg { transform: none; }
+            .stage .log.open .log-body, .result-panel .log.open .log-body { height: clamp(140px, 30vh, 380px); max-height: none; }
         }
         /* narrow episode list: give the file names more room before a sideways scrollbar appears */
         @container (max-width: 760px) {
@@ -408,8 +413,8 @@
 
     <!-- ================= ONE EPISODE ================= -->
     <div id="singleTab" class="single hidden">
-        <section class="panel">
-            <div class="card-body">
+        <aside class="panel rail">
+            <section>
                 <div class="eyebrow">Files</div>
                 <div class="field">
                     <label for="singleVideoFile"><span class="lane v">V</span>Take the picture from</label>
@@ -426,29 +431,31 @@
                     </div>
                     <div class="field"><label for="singleOutName">File name</label><input class="text mono" id="singleOutName" placeholder="episode_synced.mp4" spellcheck="false"></div>
                 </div>
-                <div class="field">
-                    <span class="label">Line up by</span>
-                    <div class="seg" role="radiogroup" aria-label="Line up by">
-                        <label title="Scene matching: follows the picture through the whole episode"><input type="radio" name="singleAlignMode" value="smart" checked>Scenes</label>
-                        <label title="One shift, from the opening black frames"><input type="radio" name="singleAlignMode" value="video">Black frame</label>
-                        <label title="One shift, from the first silence"><input type="radio" name="singleAlignMode" value="audio">Silence</label>
-                        <label title="No shift; only the speed is corrected"><input type="radio" name="singleAlignMode" value="none">None</label>
-                    </div>
+            </section>
+            <section>
+                <div class="eyebrow">Line up by</div>
+                <div class="modes">
+                    <label class="mode"><input type="radio" name="singleAlignMode" value="smart" checked><b>Scene matching <span class="tag">Best</span></b><span>Follows the picture through the whole episode. Fixes ad breaks of different lengths.</span></label>
+                    <label class="mode"><input type="radio" name="singleAlignMode" value="video"><b>First black frame</b><span>One shift for the whole episode, from the opening black.</span></label>
+                    <label class="mode"><input type="radio" name="singleAlignMode" value="audio"><b>First silence</b><span>One shift, from the first quiet moment in each sound track.</span></label>
+                    <label class="mode"><input type="radio" name="singleAlignMode" value="none"><b>Don't shift</b><span>Both start at 0:00. Only the speed is corrected.</span></label>
                 </div>
+            </section>
+            <section>
                 <label class="switch" for="singleOverwrite"><span>Replace the file if it exists</span><input type="checkbox" id="singleOverwrite" checked></label>
                 <button class="btn primary" id="btnSingleSync" onclick="startSingleSync()">Sync this episode</button>
                 <button class="btn danger hidden" id="btnSingleCancel" onclick="cancelSync()">Stop</button>
-            </div>
-        </section>
-        <section class="panel">
-            <div class="card-body">
+            </section>
+        </aside>
+        <section class="panel result-panel">
+            <div class="card-body result-scroll">
                 <div class="result-head"><div class="eyebrow">Result</div><span id="singleChip"></span><span class="hint" id="singleTook" style="margin-left:auto"></span></div>
                 <div id="singleResult"><div class="placeholder">Pick the two files and press <b>Sync this episode</b>. The sync map appears here when it's done.</div></div>
-                <div class="log open" id="singleLog">
-                    <div class="log-head" onclick="this.parentElement.classList.toggle('open')"><span class="eyebrow">Log</span><span class="last truncate" id="singleLogConsoleLast"></span>
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div>
-                    <div class="log-body" id="singleLogConsole"></div>
-                </div>
+            </div>
+            <div class="log open" id="singleLog">
+                <div class="log-head" onclick="this.parentElement.classList.toggle('open')"><span class="eyebrow">Log</span><span class="last truncate" id="singleLogConsoleLast"></span>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div>
+                <div class="log-body" id="singleLogConsole"></div>
             </div>
         </section>
     </div>
@@ -1008,23 +1015,26 @@
         const KIND_CLASS = { silence: '', skip: ' cut', jump: ' jump' };
         function miniMap(rep) {
             if (!rep) return '<span class="mini-none">—</span>';
-            const D = rep.duration, k = gapKinds(rep);
+            const D = rep.duration, g = gaps(rep), k = gapKinds(rep);
             const tip = rep.segments.map(s => `${fmtTime(s.start)}–${fmtTime(s.end)}  ${fmtShift(s.offset)}`).join('\n');
             return `<div class="mini" title="${esc(tip)}">` +
                 rep.segments.map((s, i) => `<i class="seg${i % 2 ? ' alt' : ''}" style="left:${s.start / D * 100}%;width:${(s.end - s.start) / D * 100}%"></i>`).join('') +
-                rep.segments.map((s, i) => k[i] ? `<i class="gap${KIND_CLASS[k[i]]}" style="left:${s.start / D * 100}%"></i>` : '').join('') + '</div>';
+                rep.segments.map((s, i) => k[i] ? `<i class="gap${KIND_CLASS[k[i]]}" style="left:${s.start / D * 100}%${k[i] === 'silence' ? `;width:max(2px, ${Math.min(g[i], s.end - s.start) / D * 100}%)` : ''}"></i>` : '').join('') + '</div>';
         }
         function bigMap(rep) {
             const D = rep.duration, g = gaps(rep), k = gapKinds(rep);
             const step = D > 5400 ? 900 : D > 1800 ? 300 : D > 600 ? 120 : 60;
             const ticks = [];
-            for (let t = 0; t < D - step * 0.4; t += step) ticks.push(`<span style="left:${t / D * 100}%">${fmtTime(t)}</span>`);
+            // no tick so close to the end that its label would overlap the end time
+            for (let t = 0; t < D - step * 0.75; t += step) ticks.push(`<span style="left:${t / D * 100}%">${fmtTime(t)}</span>`);
             ticks.push(`<span style="left:100%;transform:translateX(-100%)">${fmtTime(D)}</span>`);
             const parts = rep.segments.map(s => `<div class="part" style="left:calc(${s.start / D * 100}% + 1px);width:calc(${(s.end - s.start) / D * 100}% - 2px)" title="${fmtTime(s.start)}–${fmtTime(s.end)}: sound shifted ${fmtShift(s.offset)}"><em>${fmtShift(s.offset)}</em></div>`).join('');
             const markTitle = (i) => k[i] === 'silence' ? `${g[i].toFixed(2)} s of silence added`
                 : k[i] === 'skip' ? `${(-g[i]).toFixed(2)} s of sound skipped` : `Sound jumps back ${g[i].toFixed(2)} s (scenes in a different order)`;
+            // added silence starts where the part starts and lasts g[i] (at most the whole part)
+            const silenceWidth = (s, i) => k[i] === 'silence' ? `;width:${Math.min(g[i], s.end - s.start) / D * 100}%` : '';
             const marks = rep.segments.map((s, i) => k[i]
-                ? `<div class="silence${KIND_CLASS[k[i]]}" style="left:${s.start / D * 100}%" title="${markTitle(i)} at ${fmtTime(s.start)}"></div>` : '').join('');
+                ? `<div class="silence${KIND_CLASS[k[i]]}" style="left:${s.start / D * 100}%${silenceWidth(s, i)}" title="${markTitle(i)} at ${fmtTime(s.start)}"></div>` : '').join('');
             const cards = rep.segments.length < 2 ? '' : '<div class="parts-list">' + rep.segments.map((s, i) => {
                 const note = i === 0 ? '<span class="hint">Start of episode</span>'
                     : k[i] === 'silence' ? `<span class="note">Ad break ${g[i].toFixed(2)} s shorter in the sound file: silence added</span>`
@@ -1035,7 +1045,7 @@
             }).join('') + '</div>';
             const added = k.includes('silence'), skipped = k.includes('skip'), jumped = k.includes('jump');
             const legend = `<div class="legend"><span><i style="background:var(--audio)"></i>Sound shift in each part</span>` +
-                (added ? `<span><i style="background:var(--accent)"></i>Silence added at an ad break</span>` : '') +
+                (added ? `<span><i style="background:repeating-linear-gradient(135deg, var(--accent) 0 2px, var(--accent-soft) 2px 4px);box-shadow:inset 0 0 0 1px var(--accent)"></i>Silence added</span>` : '') +
                 (skipped ? `<span><i style="background:var(--warn)"></i>Extra sound skipped</span>` : '') +
                 (jumped ? `<span><i style="background:var(--video)"></i>Scenes in a different order</span>` : '') + '</div>';
             return `<div class="detail-grid">
