@@ -2,7 +2,8 @@
 
 Runs the web server on this computer only and shows it in an Edge WebView2 window. Closing the
 window quits the app (it asks first while a sync is running). Starting it again brings the open
-window to the front. Logs go to <data>\\logs\\seriessync.log (see launcher.data_dir).
+window to the front (see launcher.claim_single_instance). Logs go to
+<data>\\logs\\seriessync.log (see launcher.data_dir).
 
   --selftest   start the server, load the page once and exit (0 = OK); used by the release build
 """
@@ -100,16 +101,6 @@ def run() -> None:
     window = webview.create_window(TITLE, url, width=1400, height=880, min_size=(1000, 640),
                                    text_select=True, background_color="#0E1117")
 
-    def focus():
-        try:
-            window.restore()
-            window.show()
-            window.on_top = True   # Windows won't let a background app take focus; this brings it up
-            window.on_top = False
-        except Exception:
-            log.exception("focus")
-    server.focus_handler = focus
-
     def on_closing():
         if not server.sync_lock.locked():
             return True
@@ -149,10 +140,11 @@ def main() -> None:
     if "--selftest" in sys.argv:
         sys.exit(selftest())
 
-    running = launcher.find_running()
-    if running:
-        log.info("Already running at %s: handing over", running["url"])
-        launcher.hand_over_to_running(running)
+    if not launcher.claim_single_instance():
+        running = launcher.running_instance()
+        log.info("Already running (%s): handing over", running)
+        if not launcher.hand_over_to_running(running):
+            message_box("Series Sync is already running.")
         return
 
     try:

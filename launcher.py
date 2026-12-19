@@ -10,6 +10,7 @@ Also holds what the window app (app_window.py) shares with it: where the app kee
 the bundled ffmpeg, picking a port and finding an already running copy.
 """
 import argparse
+import ctypes
 import json
 import os
 import secrets
@@ -18,8 +19,8 @@ import sys
 import tempfile
 import threading
 import time
-import urllib.request
 import webbrowser
+from ctypes import wintypes
 from pathlib import Path
 
 HOST = "127.0.0.1"
@@ -85,26 +86,43 @@ def pick_port(preferred: int) -> int:
         return s.getsockname()[1]
 
 
-def _http(method: str, url: str, timeout: float = 2.0):
-    req = urllib.request.Request(url, method=method, data=b"" if method == "POST" else None)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read().decode("utf-8"))
+_instance_lock = None  # held for the whole life of the process
 
 
-def find_running():
-    """The Series Sync already running on this computer, if any: {"url", "window", ...} or None."""
+def claim_single_instance() -> bool:
+    """True if no other Series Sync (window or server mode) is running; from now on this one counts
+    as running. Uses an OS lock rather than asking the running copy's server, which can be too busy
+    to answer in time during a sync (that used to start a second copy next to the first)."""
+    global _instance_lock
+    if os.name == "nt":
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateMutexW.restype = wintypes.HANDLE
+        k32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+        handle = k32.CreateMutexW(None, False, "Local\\SeriesSync-instance")
+        if not handle:
+            return True  # can't tell: don't block the start
+        if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+            k32.CloseHandle(handle)
+            return False
+        _instance_lock = handle
+    else:
+        import fcntl
+        f = open(INSTANCE_FILE.with_suffix(".lock"), "w")
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            f.close()
+            return False
+        _instance_lock = f
     try:
-        info = json.loads(INSTANCE_FILE.read_text(encoding="utf-8"))
-        url = info["url"]
-        live = _http("GET", url + "/api/instance")
-        if live.get("app") == "series-sync":
-            return {**info, **live}
-    except Exception:
+        INSTANCE_FILE.unlink()  # left over from a copy that crashed
+    except OSError:
         pass
-    return None
+    return True
 
 
 def register_instance(url: str, mode: str):
+    """Tell later launches where the running copy is (call once its server is up)."""
     try:
         INSTANCE_FILE.write_text(json.dumps({"url": url, "mode": mode, "pid": os.getpid()}), encoding="utf-8")
     except OSError:
@@ -119,15 +137,50 @@ def unregister_instance():
         pass
 
 
-def hand_over_to_running(running) -> None:
-    """Show the copy that is already running: its window, or its page in the browser."""
-    if running.get("window"):
+def running_instance(wait: float = 20.0):
+    """{"url", "mode", "pid"} of the copy that holds the lock. It may still be starting up, so wait
+    for it to register."""
+    end = time.time() + wait
+    while True:
         try:
-            if _http("POST", running["url"] + "/api/instance/focus").get("ok"):
-                return
-        except Exception:
-            pass
-    webbrowser.open(running["url"])
+            return json.loads(INSTANCE_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            if time.time() > end:
+                return None
+            time.sleep(0.2)
+
+
+def activate_window(pid: int) -> bool:
+    """Bring the visible window(s) of process `pid` to the front. Done from this (new, foreground)
+    process with plain Win32 calls, so the running app doesn't have to do anything."""
+    if os.name != "nt":
+        return False
+    u32 = ctypes.windll.user32
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(hwnd, _):
+        owner = wintypes.DWORD()
+        u32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value == pid and u32.IsWindowVisible(hwnd) and u32.GetWindowTextLengthW(hwnd):
+            found.append(hwnd)
+        return True
+    u32.EnumWindows(each, 0)
+    for hwnd in reversed(found):  # topmost last: e.g. the "Quit?" dialog over the main window
+        if u32.IsIconic(hwnd):
+            u32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        u32.SetForegroundWindow(hwnd)
+    return bool(found)
+
+
+def hand_over_to_running(info) -> bool:
+    """Show the copy that is already running: its window, or its page in the browser."""
+    if not info:
+        return False
+    if info.get("mode") == "window" and activate_window(int(info.get("pid", 0))):
+        return True
+    webbrowser.open(info["url"])
+    return True
 
 
 def wait_until_up(port: int, seconds: float = 20.0) -> bool:
@@ -173,13 +226,15 @@ def main():
     except (AttributeError, ValueError):
         pass
 
-    if not args.lan:
-        running = find_running()
-        if running:
-            print(f"Series Sync is already running at {running['url']}")
-            if not args.no_browser:
-                hand_over_to_running(running)
-            return
+    if not claim_single_instance():
+        running = running_instance()
+        where = f" at {running['url']}" if running else ""
+        print(f"Series Sync is already running{where}" + (" in its own window." if running and running.get("mode") == "window" else "."))
+        if args.lan:
+            print("Close it first to start it with --lan.")
+        elif not args.no_browser:
+            hand_over_to_running(running)
+        return
 
     add_bundled_ffmpeg_to_path()  # before importing server: it probes ffmpeg at import time
     import uvicorn
