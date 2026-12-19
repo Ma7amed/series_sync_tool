@@ -1,0 +1,71 @@
+# Builds the Windows app (VideoSync.zip) on GitHub's machines.
+#  - Push a version tag (git tag v1.2.0 && git push origin v1.2.0): builds it and publishes a Release
+#    with VideoSync.zip attached. The README links to the latest one.
+#  - Run it by hand (Actions tab > Build Windows app > Run workflow): builds it only; the zip is
+#    kept as a downloadable artifact of that run.
+name: Build Windows app
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # to create the release
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Install Python packages
+        shell: pwsh
+        run: |
+          python -m venv .venv-win
+          .\.venv-win\Scripts\python.exe -m pip install --upgrade pip
+          .\.venv-win\Scripts\python.exe -m pip install -r requirements.txt pyinstaller
+
+      - name: Download ffmpeg (gyan.dev essentials build)
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP "ffmpeg.zip"
+          $dir = Join-Path $env:RUNNER_TEMP "ffmpeg"
+          Invoke-WebRequest "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile $zip -MaximumRetryCount 3 -RetryIntervalSec 10
+          Expand-Archive $zip -DestinationPath $dir
+          $bin = (Get-ChildItem $dir -Recurse -Filter ffmpeg.exe | Select-Object -First 1).DirectoryName
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & (Join-Path $bin "ffmpeg.exe") -version | Select-Object -First 1
+
+      - name: Build
+        shell: pwsh
+        run: .\build_exe.ps1 -WorkDir (Join-Path $env:RUNNER_TEMP "pyinstaller")
+
+      - name: Check the app starts
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\VideoSync\VideoSync.exe -PassThru -WindowStyle Hidden
+          $ok = $false
+          foreach ($i in 1..30) {
+            Start-Sleep 1
+            try { if ((Invoke-WebRequest http://127.0.0.1:8000 -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200) { $ok = $true; break } } catch {}
+          }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          if (-not $ok) { throw "VideoSync.exe did not answer on port 8000" }
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: VideoSync
+          path: dist/VideoSync.zip
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/VideoSync.zip
+          generate_release_notes: true

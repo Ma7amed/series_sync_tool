@@ -4,3 +4,6 @@ Arabic
 German
 Output
 *.mp4
+build
+dist
+*.spec

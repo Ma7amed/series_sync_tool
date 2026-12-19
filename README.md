@@ -1,77 +1,120 @@
-# Series Sync Tool (Universal Version)
+<div align="center">
 
-A powerful video and audio synchronization utility that uses FFmpeg and multiple alignment strategies to perfectly align audio tracks with video files. Whether you're working on a full series in batch mode or a single movie, this tool handles frame rate differences and start-offsets automatically.
+<img src="assets/icon.png" width="96" alt="Series Sync icon">
 
-![Preview](https://raw.githubusercontent.com/Ma7amed/series_sync_tool/main/preview1.png) *(Placeholder - replace with actual screenshot if available)*
+# Series Sync
 
-## ✨ Features
+**Put the audio of one release onto the picture of another: in sync, a whole season at a time.**
 
-- **Universal Sync:** Not limited to any specific language or series. Works for any video/audio pair.
-- **Batch Mode:** Automatically scans two directories, matches files by tags (e.g., E01, E02), and processes them all at once.
-- **Single File Mode:** Fine-grained control for syncing a specific video and audio file with a custom output name.
-- **Flexible Alignment:** Choose between **Video (Blackdetect)**, **Audio (Silencedetect)**, or **None (Manual)** to handle tricky files with copyright text or logos.
-- **Speed Correction:** Automatically adjusts audio speed (`atempo`) if input files have different frame rates (e.g., 23.976 vs 25 FPS).
-- **On-Demand Cancellation:** Stop any active sync job instantly with the "Cancel" button; partial files are cleaned up automatically.
-- **Web Interface:** Modern, dark-themed UI with real-time log streaming and progress tracking.
-- **Smart Copy:** Skips re-encoding when possible to preserve quality and save time.
+Have an episode with the picture you want and another one in the language you want?
+Series Sync matches them up, lines the sound up with the picture and writes a new file,
+without re-encoding the video.
 
-## 🚀 Getting Started
+[![Download for Windows](https://img.shields.io/badge/Download-Windows%20app-2F62D9?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Ma7amed/series_sync_tool/releases/latest/download/VideoSync.zip)
 
-### Prerequisites
+[![Latest release](https://img.shields.io/github/v/release/Ma7amed/series_sync_tool?label=latest&color=7A4CD6)](https://github.com/Ma7amed/series_sync_tool/releases/latest)
+[![Build](https://img.shields.io/github/actions/workflow/status/Ma7amed/series_sync_tool/release.yml?label=build)](https://github.com/Ma7amed/series_sync_tool/actions/workflows/release.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-555)](LICENSE)
 
-- **Python 3.8+**
-- **FFmpeg** (Must be in your system PATH)
+<img src="preview1.png" alt="Series Sync: the whole-season view with the sync map" width="900">
 
-### Installation
+</div>
 
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/Ma7amed/series_sync_tool.git
-   cd series_sync_tool
-   ```
+## What it does
 
-2. **Create a virtual environment:**
-   ```bash
-   python -m venv .venv
-   source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-   ```
+You point it at two folders, for example **Arabic** (the picture you want to keep) and **German** (the sound you want). Then it:
 
-3. **Install dependencies:**
-   ```bash
-   pip install -r requirements.txt
-   ```
+1. **Pairs the episodes** by their `S01E03`-style tags, whatever the rest of the file name says.
+2. **Fixes the speed.** A 25 fps European release plays about 4% faster than a 23.976 fps one, so the audio is slowed or sped up to match.
+3. **Lines the sound up with the picture.** It handles different intros, studio logos, ad-break gaps and even scenes that are in a different order (see [Alignment modes](#alignment-modes)).
+4. **Writes the new file.** The video is copied as-is (no quality loss, takes seconds). Subtitles from the video file are kept, and the audio is only re-encoded when it has to be.
 
-## 🛠 Usage
+## Download and run (Windows)
 
-1. **Start the server:**
-   ```bash
-   python server.py
-   ```
-2. **Open the UI:**
-   Navigate to `http://127.0.0.1:8000` in your web browser.
+1. **[Download VideoSync.zip](https://github.com/Ma7amed/series_sync_tool/releases/latest/download/VideoSync.zip)** and unzip it anywhere.
+2. Open the `VideoSync` folder and double-click **`VideoSync.exe`**.
+3. Your browser opens at `http://127.0.0.1:8000`. Everything runs on your own computer; nothing is uploaded.
+4. To stop it, close the black console window.
 
-### Batch Mode
-- Select your **Video Source Directory**.
-- Select your **Audio Source Directory**.
-- Set an **Output Directory** and **Alignment Mode**.
-- Click **Scan** to find matches, then click **Start Sync**.
+ffmpeg is included, so there is nothing else to install.
 
-### Single File Mode
-- Switch to the **Single File Mode** tab.
-- Select your specific video and audio files and **Alignment Mode**.
-- Specify the output directory and filename.
-- Click **Sync File**.
+> **"Windows protected your PC"?** The app isn't code-signed (that costs money every year), so
+> SmartScreen doesn't know it yet. Click **More info → Run anyway**. Some antivirus programs also
+> flag apps built with PyInstaller by mistake. If you'd rather not run the exe, [run it from the
+> source code](#run-from-source) instead.
 
-## 💻 Tech Stack
+## How to use it
 
-- **Backend:** FastAPI (Python)
-- **Frontend:** Vanilla JavaScript, Tailwind CSS (via CDN), CSS Grid
-- **Core Engine:** FFmpeg, subprocess manipulation
+### Whole season
+1. **Take the picture from:** the folder with the video you want to keep.
+2. **Take the sound from:** the folder with the audio language you want.
+3. **Save synced files to:** where the new files go (optionally with a file name prefix).
+4. Choose how to **line up** the files (see below), click **Scan folders**, check the pairs, then click **Sync episodes**.
 
-## 🤝 Contributing
+### One episode
+Pick the two files, a folder and a file name, then click **Sync this episode**.
 
-Contributions are welcome! Please feel free to submit a Pull Request.
+Each finished episode shows a **sync map**: the picture lane over the sound lane, with how far
+the audio was shifted in each part. Click **Stop** any time; a half-written file is deleted.
 
-## 📜 License
+## Alignment modes
 
-Distributed under the MIT License. See `LICENSE` for more information.
+| Line up by | How it works | Use it when |
+|---|---|---|
+| **Scene matching** (best) | Compares the *picture* of both files frame by frame and finds where each scene sits in the other file. Gives every part its own offset. | The releases differ by more than a fixed delay: different ad-break gaps, extra or missing scenes, scenes in a different order. Slower (reads both files' pictures, about a minute per episode). |
+| **First black frame** | Skips the black frames at the start of both files and lines up the first real picture. | Both releases start the same way and only the lead-in differs. Fast. |
+| **First silence** | Skips the silence at the start of both files. | The picture starts with logos or text that differ between releases. |
+| **Don't shift** | Doesn't shift anything; only fixes the speed. | The files already start together. |
+
+If scene matching can't use the picture (for example, the audio source has no video), it says so and
+falls back to a simpler mode.
+
+## Run from source
+
+Requires **Python 3.10+** and **ffmpeg** on your PATH (`winget install Gyan.FFmpeg` on Windows).
+
+```bash
+git clone https://github.com/Ma7amed/series_sync_tool.git
+cd series_sync_tool
+python -m venv .venv-win
+.venv-win\Scripts\pip install -r requirements.txt     # macOS/Linux: .venv-win/bin/pip ...
+```
+
+Then on Windows double-click **`start_server.bat`**, or on any system run:
+
+```bash
+python launcher.py      # starts the server and opens the browser
+```
+
+There is also a command-line version for whole folders:
+
+```bash
+python sync_series.py <video_dir> <audio_dir> <output_dir> --align smart
+```
+
+## Build the Windows app yourself
+
+```powershell
+.venv-win\Scripts\pip install pyinstaller
+.\build_exe.ps1        # -> dist\VideoSync\VideoSync.exe and dist\VideoSync.zip
+```
+
+Releases are built automatically by GitHub Actions ([`release.yml`](.github/workflows/release.yml)).
+Pushing a tag such as `v1.2.0` builds the app and publishes it as a release.
+
+## How it works
+
+- **[`sync_series.py`](sync_series.py)**: episode matching, speed correction, the simple alignment modes and the final ffmpeg run.
+- **[`scene_align.py`](scene_align.py)**: scene matching. It reduces every frame to a tiny 32×18 grayscale fingerprint and matches 10-second windows of the video against the whole audio source. Windows with the same offset are grouped into segments, and each segment's offset is refined to a fraction of a frame. The switch from one segment to the next is placed at a black frame where possible, and silence is added only where the audio source has a shorter gap.
+- **[`server.py`](server.py)** and **[`templates/index.html`](templates/index.html)**: the FastAPI server and the web interface, with a live log over server-sent events.
+- **[`launcher.py`](launcher.py)**: the entry point of the Windows app. It picks a free port and opens the browser.
+
+## Contributing
+
+Bug reports and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). When a sync goes
+wrong, the log shown in the app (especially the scene matching segment list) is the most useful thing to include.
+
+## License
+
+[MIT](LICENSE). The Windows download bundles [FFmpeg](https://ffmpeg.org), which is licensed under
+the GPL. Its license is included in the zip under `_internal\ffmpeg\`.
