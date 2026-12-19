@@ -8,6 +8,8 @@ window to the front (see launcher.claim_single_instance). Logs go to
   --selftest   start the server, load the page once and exit (0 = OK); used by the release build
 """
 import ctypes
+import functools
+import json
 import logging
 import logging.handlers
 import os
@@ -18,9 +20,64 @@ import urllib.request
 import webbrowser
 
 import launcher
+import win_native
 
 TITLE = "Series Sync"
 log = logging.getLogger("seriessync")
+
+MEDIA_TYPES = ("Video and audio files (*.mkv;*.mp4;*.m4v;*.mov;*.avi;*.ts;*.m2ts;*.webm;*.wmv;"
+               "*.m4a;*.mka;*.aac;*.ac3;*.eac3;*.dts;*.mp3;*.flac;*.wav;*.opus;*.ogg)", "All files (*.*)")
+# Path fields of the page that accept a dropped file or folder, and which of the two they want
+DROP_FIELDS = {"videoDir": "folder", "audioDir": "folder", "outDir": "folder",
+               "singleVideoFile": "file", "singleAudioFile": "file", "singleOutDir": "folder"}
+
+
+class Api:
+    """Called from the page (window.pywebview.api). Only public methods are exposed."""
+
+    def __init__(self):
+        self._window = None
+
+    def pick_path(self, kind: str, start: str = ""):
+        """The Windows folder/file dialog. Returns {"path", "dir"} or None if cancelled."""
+        import webview
+        start = (start or "").strip().strip('"')
+        folder = start if os.path.isdir(start) else os.path.dirname(start)
+        folder = folder if folder and os.path.isdir(folder) else ""
+        if kind == "folder":
+            picked = self._window.create_file_dialog(webview.FileDialog.FOLDER, directory=folder)
+        else:
+            picked = self._window.create_file_dialog(webview.FileDialog.OPEN, directory=folder, file_types=MEDIA_TYPES)
+        if not picked:
+            return None
+        path = picked[0] if isinstance(picked, (list, tuple)) else picked
+        return {"path": path, "dir": path if kind == "folder" else os.path.dirname(path)}
+
+
+def hook_drops(window):
+    """Dropping a file or folder from Explorer onto a path field fills it in (full paths come from
+    pywebview's drop handling; the page itself only ever sees file names)."""
+    from webview.dom import DOMEventHandler
+    for field, kind in DROP_FIELDS.items():
+        try:
+            el = window.dom.get_element("#" + field)
+            if el is not None:
+                (el.parent or el).events.drop += DOMEventHandler(functools.partial(on_drop, window, field, kind), True, True)
+        except Exception:
+            log.exception("drop handler for %s", field)
+
+
+def on_drop(window, field, kind, event):
+    files = ((event or {}).get("dataTransfer") or {}).get("files") or []
+    path = next((f.get("pywebviewFullPath") for f in files if f.get("pywebviewFullPath")), None)
+    if not path:
+        return
+    if kind == "folder" and os.path.isfile(path):
+        path = os.path.dirname(path)   # a file dropped on a folder field: use its folder
+    elif kind == "file" and os.path.isdir(path):
+        return
+    folder = path if kind == "folder" else os.path.dirname(path)
+    window.evaluate_js(f"ssSetPath({json.dumps(field)}, {json.dumps(path)}, {json.dumps(folder)})")
 
 
 def setup_logging(data):
@@ -98,8 +155,29 @@ def run() -> None:
     launcher.register_instance(url, "window")
     log.info("Server at %s", url)
 
+    api = Api()
+    # Same colour as the page, so a resize never flashes the wrong colour at the edges
+    bg = "#F3F4F7" if win_native.windows_uses_light_theme() else "#0E1117"
     window = webview.create_window(TITLE, url, width=1400, height=880, min_size=(1000, 640),
-                                   text_select=True, background_color="#0E1117")
+                                   text_select=True, background_color=bg, js_api=api)
+    api._window = window
+    window.events.loaded += lambda: hook_drops(window)
+
+    # Taskbar button: progress while syncing, flashes when a sync ends while you're elsewhere
+    taskbar = win_native.TaskbarProgress()
+
+    def on_job(event, done, total):
+        hwnd = win_native.main_window(os.getpid(), TITLE)
+        log.info("Sync %s %s/%s (window %s)", event, done, total, hwnd)
+        if event == "end":
+            taskbar.set(hwnd, taskbar.NONE)
+            if not win_native.is_foreground(hwnd):
+                win_native.flash_until_focused(hwnd)
+        elif done == 0:
+            taskbar.set(hwnd, taskbar.INDETERMINATE)
+        else:
+            taskbar.set(hwnd, taskbar.NORMAL, done, total)
+    server.job_listener = on_job
 
     def on_closing():
         if not server.sync_lock.locked():

@@ -188,6 +188,9 @@ templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 # Server mode with --lan: other devices must bring this code (from the printed link) once;
 # it is then kept in a cookie. Requests from this computer itself never need it.
 ACCESS_TOKEN: str | None = None
+# The window app sets this to follow a sync (taskbar progress, flash when done):
+#   job_listener(event, done, total) with event "start", "progress" or "end"
+job_listener = None
 _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 
 
@@ -205,6 +208,14 @@ async def require_access_code(request: Request, call_next):
         return await call_next(request)
     return PlainTextResponse("Series Sync: open the link shown in the server window on the computer "
                              "that runs it (it contains the access code).", status_code=403)
+
+
+def _tell_listener(event: str, done: int, total: int):
+    if job_listener is not None:
+        try:
+            job_listener(event, done, total)
+        except Exception:
+            pass  # cosmetic: never let it break a sync
 
 
 # Global cancellation event
@@ -397,6 +408,8 @@ async def start_sync_stream(req: SyncRequest):
             processor = SyncProcessor(logger_func=logger, cancel_event=cancel_event)
             
             logger("Starting Processing...")
+            total, done = len(req.items), 0
+            _tell_listener("start", 0, total)
             if not req.overwrite:
                 logger("Overwrite check ENABLED. Existing files will be skipped.")
             
@@ -438,6 +451,8 @@ async def start_sync_stream(req: SyncRequest):
                 except Exception as e:
                     logger(f"Exception for {tag}: {e}")
                     status_update(tag, f"Error: {e}", "red")
+                done += 1
+                _tell_listener("progress", done, total)
 
             logger("Stopped." if cancel_event.is_set() else "All tasks completed.")
         except Exception as e:
@@ -445,6 +460,7 @@ async def start_sync_stream(req: SyncRequest):
         finally:
             sync_lock.release()
             msg_queue.put(None)  # Sentinel: ends the response stream
+            _tell_listener("end", 0, 0)
 
     # Start thread
     t = threading.Thread(target=worker)

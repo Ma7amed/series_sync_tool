@@ -50,8 +50,15 @@ The portable copy keeps its settings and logs in a `data` folder next to the exe
 nothing on the computer.
 
 Either way, Series Sync opens in **its own window**. Everything runs on your own computer; nothing
-is uploaded. Close the window to quit (if a sync is still running, it asks first). Starting it
-again while it's open just brings the window to the front.
+is uploaded.
+
+- **Browse** opens the normal Windows folder and file dialogs, or just **drag a folder or file from
+  Explorer** onto a field.
+- While it syncs, the **taskbar button shows the progress**, and it flashes when the sync is done
+  while you're working in another window.
+- The window can be any size: the panels fill it and each one scrolls on its own.
+- Close the window to quit (if a sync is still running, it asks first). Starting it again while
+  it's open just brings the window to the front.
 
 ### Server mode (browser, or other devices)
 

@@ -72,7 +72,7 @@
 
         /* shell */
         .shell { display: grid; grid-template-columns: minmax(300px, 360px) minmax(0, 1fr); gap: 16px; align-items: start; }
-        @media (max-width: 960px) { .shell { grid-template-columns: minmax(0, 1fr); } }
+        @media (max-width: 899px) { .shell { grid-template-columns: minmax(0, 1fr); } }
         .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
         .rail { display: flex; flex-direction: column; }
         .rail section { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
@@ -88,6 +88,7 @@
         .lane.o { color: var(--accent); background: var(--accent-soft); }
         .path { display: flex; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); overflow: hidden; }
         .path:focus-within { border-color: var(--accent); }
+        .path.drop { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
         .path input { flex: 1; min-width: 0; border: 0; background: transparent; padding: 8px 10px; font-family: var(--font-mono); font-size: 12px; outline: none; }
         .path input::placeholder, .text::placeholder { color: var(--faint); }
         .path button { border: 0; border-left: 1px solid var(--line); background: var(--panel-2); padding: 0 11px; cursor: pointer; color: var(--muted); display: grid; place-items: center; }
@@ -214,7 +215,7 @@
 
         /* single */
         .single { display: grid; grid-template-columns: minmax(300px, 420px) minmax(0, 1fr); gap: 16px; align-items: start; }
-        @media (max-width: 960px) { .single { grid-template-columns: minmax(0, 1fr); } }
+        @media (max-width: 899px) { .single { grid-template-columns: minmax(0, 1fr); } }
         .card-body { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
         .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
         @media (max-width: 520px) { .row2 { grid-template-columns: 1fr; } }
@@ -231,6 +232,34 @@
         .stat b { font-family: var(--font-mono); font-size: 15px; font-weight: 600; }
         .placeholder { border: 1px dashed var(--line-2); border-radius: 10px; padding: 32px 16px; text-align: center; color: var(--faint); }
         .single .log { border: 1px solid var(--line); border-radius: 10px; }
+
+        /* ---------- App layout ----------
+           In a window of desktop size the page behaves like an app, not a web page: it fills the
+           window, the header stays put and each panel scrolls on its own (settings, episode list
+           with pinned column titles, log docked at the bottom). Smaller screens (a phone in server
+           mode) keep the normal scrolling page above. */
+        @media (min-width: 900px) and (min-height: 560px) {
+            html, body { height: 100%; overflow: hidden; }
+            .wrap { max-width: none; height: 100%; padding: 14px 16px 16px; gap: 14px; }
+            .topbar { flex: none; flex-wrap: nowrap; }
+            .shell, .single { flex: 1; min-height: 0; align-items: stretch; }
+            .shell { grid-template-columns: clamp(300px, 24vw, 380px) minmax(0, 1fr); }
+            .single { grid-template-columns: clamp(320px, 28vw, 440px) minmax(0, 1fr); }
+            .rail, .single > .panel { min-height: 0; overflow-y: auto; }
+
+            .stage { min-height: 0; overflow: hidden; container-type: inline-size; }
+            .stage .table-wrap { flex: 1; min-height: 0; overflow: auto; }
+            .stage thead th { position: sticky; top: 0; z-index: 1; background: var(--panel); }
+            .stage table { min-width: 560px; }
+            .stage .log { flex: none; }
+            .stage .log.open .log-body, .single .log.open .log-body { height: clamp(140px, 30vh, 380px); max-height: none; }
+        }
+        /* narrow episode list: give the file names more room before a sideways scrollbar appears */
+        @container (max-width: 760px) {
+            col.c-map { width: 112px; }
+            col.c-status { width: 132px; }
+            .mini { max-width: 96px; }
+        }
 
         /* ---------- File browser ---------- */
         .fb-overlay { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(5,8,14,.6); backdrop-filter: blur(3px); }
@@ -525,7 +554,25 @@
             } catch { }
         }
 
+        // In the app window (SeriesSync.exe) Browse opens the Windows folder/file dialog instead
+        async function nativePick(targetId, includeFiles) {
+            const last = fbLoadLast();
+            const start = $fb(targetId).value.trim() || last[targetId] || last._any || '';
+            const r = await window.pywebview.api.pick_path(includeFiles ? 'file' : 'folder', start);
+            if (r) ssSetPath(targetId, r.path, r.dir);
+        }
+        // Fill a path field (from a dialog or a file dropped on it) and remember the folder
+        function ssSetPath(targetId, path, folder) {
+            const input = $fb(targetId);
+            if (!input) return;
+            input.value = path;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+            fbSaveLast(targetId, folder || path);
+        }
+
         function openBrowser(targetId, includeFiles = false) {
+            if (window.pywebview && window.pywebview.api && window.pywebview.api.pick_path) return nativePick(targetId, includeFiles);
             Object.assign(fb, { targetId, files: includeFiles, history: [], hpos: -1, sel: -1, data: null });
             $fb('fbTitle').textContent = includeFiles ? 'Select file' : 'Select folder';
             $fb('fbMediaToggle').classList.toggle('hidden', !includeFiles);
@@ -705,13 +752,7 @@
         }
 
         function fbChoose(path) {
-            const input = $fb(fb.targetId);
-            if (input) {
-                input.value = path;
-                input.dispatchEvent(new Event('input', { bubbles: true }));
-                input.dispatchEvent(new Event('change', { bubbles: true }));
-            }
-            fbSaveLast(fb.targetId, fb.files ? fb.data.current : path);
+            ssSetPath(fb.targetId, path, fb.files ? fb.data.current : path);
             closeBrowser();
         }
 
@@ -1302,6 +1343,15 @@
 
         restoreSettings();
         renderMatches();
+    
+        // Drag and drop: a file dropped anywhere must not replace the app with that file. In the app
+        // window, dropping on a path field fills it in (app_window.hook_drops); show where it lands.
+        ['dragover', 'drop'].forEach(t => document.addEventListener(t, e => e.preventDefault()));
+        document.querySelectorAll('.path').forEach(p => {
+            p.addEventListener('dragenter', () => p.classList.add('drop'));
+            p.addEventListener('dragleave', e => { if (!p.contains(e.relatedTarget)) p.classList.remove('drop'); });
+            p.addEventListener('drop', () => p.classList.remove('drop'));
+        });
     </script>
 </body>
 
