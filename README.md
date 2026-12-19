@@ -88,7 +88,8 @@ firewall.
 ### Whole season
 1. **Take the picture from:** the folder with the video you want to keep.
 2. **Take the sound from:** the folder with the audio language you want.
-3. **Save synced files to:** where the new files go (optionally with a file name prefix).
+3. **Save synced files to:** where the new files go. The files are named like `My Show S01E01.mp4`;
+   the series name is taken from the file names when you scan (you can change it).
 4. Choose how to **line up** the files (see below), click **Scan folders**, check the pairs, then click **Sync episodes**.
 
 ### One episode

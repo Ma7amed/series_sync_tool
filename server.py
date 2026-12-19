@@ -15,7 +15,7 @@ import re
 import secrets
 
 # Import existing logic
-from sync_series import SeriesScanner, SyncProcessor, NO_WINDOW
+from sync_series import SeriesScanner, SyncProcessor, NO_WINDOW, guess_series_name
 
 # ---------------------------------------------------------------------
 # WSL <-> Windows path translation
@@ -279,15 +279,20 @@ async def scan_files(req: ScanRequest):
     scanner = SeriesScanner(vid, aud)
     matches = scanner.scan()
 
+    # The series name for the output files: the page fills it in when its field is empty
+    guess = guess_series_name([v.name for _, v, _ in matches], vid) or \
+        guess_series_name([a.name for _, _, a in matches], aud)
+    name = req.series_name or guess
+
     # Check for existing output files
     out_path = Path(to_internal(req.out_dir)) if req.out_dir else None
-    
+
     # Convert to JSON-friendly list
     result = []
     for tag, v_p, a_p in matches:
         exists = False
         if out_path:
-            stem = f"{req.series_name} {tag}" if req.series_name else tag
+            stem = f"{name} {tag}" if name else tag
             expected_file = out_path / f"{stem}.mp4"
             if expected_file.exists():
                 exists = True
@@ -299,7 +304,7 @@ async def scan_files(req: ScanRequest):
             "exists": exists
         })
     
-    return {"matches": result}
+    return {"matches": result, "series_guess": guess}
 
 @app.get("/api/places")
 def places():

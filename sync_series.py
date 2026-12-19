@@ -173,6 +173,41 @@ def extract_tag(path: Path) -> str | None:
     return f"S{season:02d}E{episode:02d}"
 
 
+# Folder names that say nothing about the series
+_GENERIC_FOLDER = re.compile(
+    r"^(video|videos|audio|sound|picture|output|synced|dub|dubbed|original|originals|series|shows?|tv|"
+    r"downloads?|movies?|media|new folder|arabic|english|german|french|spanish|italian|turkish|"
+    r"(season|staffel|saison|temporada)\s*\d+|s\d{1,2}|\d+)$", re.IGNORECASE)
+
+
+def _clean_title(text: str) -> str:
+    text = re.sub(r"\[[^\]]*\]|\([^)]*\)|\{[^}]*\}", " ", text)      # [FASELHD] (2016) {tags}
+    text = re.sub(r"[._\-]+", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    text = re.sub(r"\s+(19|20)\d\d$", "", text)                     # trailing year
+    if text and (text.islower() or text.isupper()):
+        text = text.title()
+    return text
+
+
+def guess_series_name(file_names, folder: Path | None = None) -> str:
+    """The series name, from the text before the SxxEyy tag in the file names
+    ("The.Good.Place.S01E01.720p.mkv" -> "The Good Place"); else from the folder names."""
+    counts = {}
+    for name in file_names:
+        m = TAG_RE.search(name)
+        title = _clean_title(name[:m.start()]) if m else ""
+        if title:
+            counts[title.lower()] = counts.get(title.lower(), (0, title))[0] + 1, title
+    if counts:
+        return max(counts.values())[1]
+    for part in ([folder] + list(folder.parents)) if folder else []:
+        title = _clean_title(part.name)
+        if title and not _GENERIC_FOLDER.match(title) and len(title) > 1:
+            return title
+    return ""
+
+
 
 # ---------------------------------------------------------------------
 # EXPORTED CLASSES FOR GUI

@@ -71,8 +71,13 @@
         .dot.bad { background: var(--err); box-shadow: 0 0 0 3px var(--err-soft); }
 
         /* shell */
-        .shell { display: grid; grid-template-columns: minmax(300px, 360px) minmax(0, 1fr); gap: 16px; align-items: start; }
-        @media (max-width: 899px) { .shell { grid-template-columns: minmax(0, 1fr); } }
+        :root { --rail-w: clamp(300px, 26vw, 400px); }
+        .shell, .single { display: grid; grid-template-columns: var(--rail-w) 12px minmax(0, 1fr); gap: 2px; align-items: start; }
+        /* drag handle between the side panel and the rest (same width on both tabs, remembered) */
+        .splitter { align-self: stretch; cursor: col-resize; position: relative; touch-action: none; outline: none; }
+        .splitter::after { content: ""; position: absolute; top: 8px; bottom: 8px; left: 5px; width: 2px; border-radius: 2px; background: transparent; transition: background .12s; }
+        .splitter:hover::after, .splitter:focus-visible::after, .splitter.dragging::after { background: var(--accent); }
+        @media (max-width: 899px) { .shell, .single { grid-template-columns: minmax(0, 1fr); gap: 16px; } .splitter { display: none; } }
         .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
         .rail { display: flex; flex-direction: column; }
         .rail section { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
@@ -161,11 +166,11 @@
         @media (prefers-reduced-motion: reduce) { .spin { animation: none; } .bar i { transition: none; } }
 
         /* mini sync map */
-        .mini { position: relative; height: 14px; width: 100%; max-width: 150px; border-radius: 3px; background: var(--panel-2); overflow: hidden; }
+        /* mini sync map: a small copy of the sound lane (parts, added silence, skips, jumps) */
+        .mini { position: relative; height: 14px; width: 100%; max-width: 150px; border-radius: 2px; background: var(--audio-soft); box-shadow: inset 0 0 0 1px var(--audio); overflow: hidden; }
         .mini i { position: absolute; top: 0; bottom: 0; }
-        .mini i.seg { background: var(--audio); opacity: .75; }
-        .mini i.seg.alt { opacity: .45; }
-        .mini i.gap { width: 2px; background: var(--accent); }
+        .mini i.gap { width: 2px; margin-left: -1px; z-index: 1; }
+        .mini i.gap.silence { margin-left: 0; min-width: 2px; background: repeating-linear-gradient(135deg, var(--accent) 0 2px, var(--accent-soft) 2px 4px); }
         .mini i.gap.cut { background: var(--warn); }
         .mini i.gap.jump { background: var(--video); }
         .mini-none { color: var(--faint); font-size: 12px; }
@@ -218,8 +223,6 @@
         .log-body .hl { color: var(--accent); } .log-body .dim { color: var(--muted); }
 
         /* single */
-        .single { display: grid; grid-template-columns: minmax(300px, 420px) minmax(0, 1fr); gap: 16px; align-items: start; }
-        @media (max-width: 899px) { .single { grid-template-columns: minmax(0, 1fr); } }
         .card-body { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
         .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
         @media (max-width: 520px) { .row2 { grid-template-columns: 1fr; } }
@@ -246,8 +249,6 @@
             .wrap { max-width: none; height: 100%; padding: 14px 16px 16px; gap: 14px; }
             .topbar { flex: none; flex-wrap: nowrap; }
             .shell, .single { flex: 1; min-height: 0; align-items: stretch; }
-            .shell { grid-template-columns: clamp(300px, 24vw, 380px) minmax(0, 1fr); }
-            .single { grid-template-columns: clamp(320px, 28vw, 440px) minmax(0, 1fr); }
             .rail { min-height: 0; overflow-y: auto; }
             .result-panel { min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
             .result-panel .result-scroll { flex: 1; min-height: 0; overflow: auto; }
@@ -364,7 +365,7 @@
                 </div>
                 <div class="field">
                     <label for="seriesName">File name prefix <span class="hint">(optional)</span></label>
-                    <input class="text" id="seriesName" placeholder="Desperate Housewives" spellcheck="false">
+                    <input class="text" id="seriesName" placeholder="Found from the file names when you scan" spellcheck="false">
                     <div class="hint mono" id="namePreview"></div>
                 </div>
             </section>
@@ -378,9 +379,10 @@
                 </div>
             </section>
             <section>
-                <label class="switch" for="overwriteChk"><span>Replace files that are already synced</span><input type="checkbox" id="overwriteChk"></label>
+                <label class="switch" for="overwriteChk"><span>Replace files that already exist</span><input type="checkbox" id="overwriteChk"></label>
             </section>
         </aside>
+        <div class="splitter" role="separator" aria-orientation="vertical" aria-label="Resize the side panel" tabindex="0" title="Drag to resize (double-click to reset)"></div>
 
         <main class="panel stage">
             <div class="stage-head">
@@ -404,7 +406,7 @@
                 </table>
             </div>
             <div class="log" id="batchLog">
-                <div class="log-head" onclick="this.parentElement.classList.toggle('open')"><span class="eyebrow">Log</span><span class="last truncate" id="logConsoleLast"></span>
+                <div class="log-head" onclick="setLogOpen(!this.parentElement.classList.contains('open'))"><span class="eyebrow">Log</span><span class="last truncate" id="logConsoleLast"></span>
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div>
                 <div class="log-body" id="logConsole"></div>
             </div>
@@ -442,18 +444,19 @@
                 </div>
             </section>
             <section>
-                <label class="switch" for="singleOverwrite"><span>Replace the file if it exists</span><input type="checkbox" id="singleOverwrite" checked></label>
+                <label class="switch" for="singleOverwrite"><span>Replace files that already exist</span><input type="checkbox" id="singleOverwrite" checked></label>
                 <button class="btn primary" id="btnSingleSync" onclick="startSingleSync()">Sync this episode</button>
                 <button class="btn danger hidden" id="btnSingleCancel" onclick="cancelSync()">Stop</button>
             </section>
         </aside>
+        <div class="splitter" role="separator" aria-orientation="vertical" aria-label="Resize the side panel" tabindex="0" title="Drag to resize (double-click to reset)"></div>
         <section class="panel result-panel">
             <div class="card-body result-scroll">
                 <div class="result-head"><div class="eyebrow">Result</div><span id="singleChip"></span><span class="hint" id="singleTook" style="margin-left:auto"></span></div>
                 <div id="singleResult"><div class="placeholder">Pick the two files and press <b>Sync this episode</b>. The sync map appears here when it's done.</div></div>
             </div>
-            <div class="log open" id="singleLog">
-                <div class="log-head" onclick="this.parentElement.classList.toggle('open')"><span class="eyebrow">Log</span><span class="last truncate" id="singleLogConsoleLast"></span>
+            <div class="log" id="singleLog">
+                <div class="log-head" onclick="setLogOpen(!this.parentElement.classList.contains('open'))"><span class="eyebrow">Log</span><span class="last truncate" id="singleLogConsoleLast"></span>
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div>
                 <div class="log-body" id="singleLogConsole"></div>
             </div>
@@ -965,6 +968,9 @@
             });
             if (load('overwrite') === '1') $('overwriteChk').checked = true;
             if (load('tab') === 'single') switchTab('single');
+            if (load('logOpen') === '1') setLogOpen(true);
+            const railW = parseInt(load('railWidth'), 10);
+            if (railW) setRailWidth(railW);
         }
         SAVED_FIELDS.forEach(id => $(id).addEventListener('change', () => store(id, $(id).value.trim())));
         document.querySelectorAll('input[name="alignMode"], input[name="singleAlignMode"]').forEach(r =>
@@ -1018,8 +1024,8 @@
             const D = rep.duration, g = gaps(rep), k = gapKinds(rep);
             const tip = rep.segments.map(s => `${fmtTime(s.start)}–${fmtTime(s.end)}  ${fmtShift(s.offset)}`).join('\n');
             return `<div class="mini" title="${esc(tip)}">` +
-                rep.segments.map((s, i) => `<i class="seg${i % 2 ? ' alt' : ''}" style="left:${s.start / D * 100}%;width:${(s.end - s.start) / D * 100}%"></i>`).join('') +
-                rep.segments.map((s, i) => k[i] ? `<i class="gap${KIND_CLASS[k[i]]}" style="left:${s.start / D * 100}%${k[i] === 'silence' ? `;width:max(2px, ${Math.min(g[i], s.end - s.start) / D * 100}%)` : ''}"></i>` : '').join('') + '</div>';
+                rep.segments.map(s => `<i class="seg" style="left:${s.start / D * 100}%;width:${(s.end - s.start) / D * 100}%"></i>`).join('') +
+                rep.segments.map((s, i) => k[i] ? `<i class="gap ${k[i] === 'silence' ? 'silence' : KIND_CLASS[k[i]].trim()}" style="left:${s.start / D * 100}%${k[i] === 'silence' ? `;width:${Math.min(g[i], s.end - s.start) / D * 100}%` : ''}"></i>` : '').join('') + '</div>';
         }
         function bigMap(rep) {
             const D = rep.duration, g = gaps(rep), k = gapKinds(rep);
@@ -1155,6 +1161,12 @@
                 const data = await res.json();
                 if (data.error) { log('Scan failed: ' + data.error + '. Check that both folders exist.'); openLog('batchLog'); }
                 else {
+                    // Series name: filled in from the file/folder names while the field is empty
+                    if (!$('seriesName').value.trim() && data.series_guess) {
+                        $('seriesName').value = data.series_guess;
+                        store('seriesName', data.series_guess);
+                        log(`Series name "${data.series_guess}" taken from the file names (change it if you like).`);
+                    }
                     matches = data.matches.map(m => ({ ...m, on: !m.exists, state: 'ready', status: '', report: null }));
                     openTag = null;
                     const ex = matches.filter(m => m.exists).length;
@@ -1163,7 +1175,12 @@
             } catch (e) { log('Could not reach the server. Is it still running?'); openLog('batchLog'); }
             renderMatches();
         }
-        function openLog(id) { $(id).classList.add('open'); }
+        // Both tabs' logs open and close together, and the choice is remembered
+        function setLogOpen(open) {
+            ['batchLog', 'singleLog'].forEach(id => $(id).classList.toggle('open', open));
+            store('logOpen', open ? '1' : '0');
+        }
+        function openLog() { setLogOpen(true); }
 
         // --- Streaming a sync job: LOG:/STATUS: lines ---
         async function streamJob(payload, onLine) {
@@ -1311,6 +1328,7 @@
             fullPath += oName;
 
             log(`Saving to ${fullPath}`, 'singleLogConsole');
+            openLog();
             $('btnSingleSync').classList.add('hidden');
             $('btnSingleCancel').classList.remove('hidden');
             const t0 = Date.now();
@@ -1364,6 +1382,32 @@
             p.addEventListener('dragenter', () => p.classList.add('drop'));
             p.addEventListener('dragleave', e => { if (!p.contains(e.relatedTarget)) p.classList.remove('drop'); });
             p.addEventListener('drop', () => p.classList.remove('drop'));
+        });
+
+        // Side panel width: drag the handle (or use the arrow keys); double-click resets. Both tabs share it.
+        function setRailWidth(px) {
+            const w = Math.round(Math.max(260, Math.min(px, 640, window.innerWidth - 520)));
+            document.documentElement.style.setProperty('--rail-w', w + 'px');
+            return w;
+        }
+        document.querySelectorAll('.splitter').forEach(sp => {
+            sp.addEventListener('pointerdown', e => {
+                e.preventDefault();
+                sp.setPointerCapture(e.pointerId);
+                sp.classList.add('dragging');
+                const left = sp.parentElement.getBoundingClientRect().left;
+                const move = ev => store('railWidth', setRailWidth(ev.clientX - left - 6));
+                const up = () => { sp.classList.remove('dragging'); sp.removeEventListener('pointermove', move); sp.removeEventListener('pointerup', up); };
+                sp.addEventListener('pointermove', move);
+                sp.addEventListener('pointerup', up);
+            });
+            sp.addEventListener('dblclick', () => { document.documentElement.style.removeProperty('--rail-w'); store('railWidth', ''); });
+            sp.addEventListener('keydown', e => {
+                if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+                const now = sp.previousElementSibling.getBoundingClientRect().width;
+                store('railWidth', setRailWidth(now + (e.key === 'ArrowRight' ? 16 : -16)));
+                e.preventDefault();
+            });
         });
     </script>
 </body>
