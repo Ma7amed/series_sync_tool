@@ -252,6 +252,9 @@
             .stage thead th { position: sticky; top: 0; z-index: 1; background: var(--panel); }
             .stage table { min-width: 560px; }
             .stage .log { flex: none; }
+            /* docked at the bottom, the log grows upward: arrow up to open, down to close */
+            .stage .log .log-head svg { transform: rotate(180deg); }
+            .stage .log.open .log-head svg { transform: none; }
             .stage .log.open .log-body, .single .log.open .log-body { height: clamp(140px, 30vh, 380px); max-height: none; }
         }
         /* narrow episode list: give the file names more room before a sideways scrollbar appears */
