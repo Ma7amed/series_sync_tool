@@ -7,3 +7,4 @@ Output
 build
 dist
 *.spec
+!seriessync.spec

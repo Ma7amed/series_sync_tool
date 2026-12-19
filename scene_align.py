@@ -19,6 +19,7 @@ from fractions import Fraction
 
 import numpy as np
 
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # no console window flash (window app)
 FP_W, FP_H = 32, 18     # fingerprint size (tiny grayscale frames)
 FP_FPS = 10.0           # fallback fingerprint rate (normally the video's own frame rate is used)
 COARSE_FPS = 5.0        # the global search uses about this many fingerprints per second
@@ -51,7 +52,7 @@ def extract_fingerprints(path, rate: float, cancel_event=None) -> np.ndarray:
            "-an", "-sn", "-dn",
            "-vf", f"fps={frac.numerator}/{frac.denominator},scale={FP_W}:{FP_H}:flags=area,format=gray",
            "-f", "rawvideo", "-"]
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
     chunks, err = [], []
     reader = threading.Thread(target=lambda: chunks.append(proc.stdout.read()), daemon=True)
     err_reader = threading.Thread(target=lambda: err.append(proc.stderr.read()), daemon=True)

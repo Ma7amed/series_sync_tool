@@ -1,5 +1,5 @@
 ; Inno Setup script for the Series Sync installer.
-; Packs the PyInstaller build (dist\VideoSync, made by build_exe.ps1) into SeriesSync-Setup.exe.
+; Packs the PyInstaller build (dist\SeriesSync, made by build_exe.ps1) into SeriesSync-Setup.exe.
 ; Build:  ISCC.exe /DAppVersion=1.2.0 installer\SeriesSync.iss   ->  dist\SeriesSync-Setup.exe
 ; The release workflow (.github/workflows/release.yml) does this on every version tag.
 
@@ -7,7 +7,8 @@
   #define AppVersion "0.0.0"
 #endif
 #define AppName "Series Sync"
-#define AppExe "VideoSync.exe"
+#define AppExe "SeriesSync.exe"
+#define ServerExe "SeriesSync-Server.exe"
 
 [Setup]
 ; Never change AppId: it is how Windows knows a new installer upgrades this app
@@ -45,14 +46,22 @@ VersionInfoVersion={#AppVersion}
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "..\dist\VideoSync\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; portable.txt would switch the app to portable mode; data\ is a portable copy's own settings
+Source: "..\dist\SeriesSync\*"; DestDir: "{app}"; Excludes: "portable.txt,\data"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [InstallDelete]
 ; An upgrade replaces the bundled runtime completely, so no stale files of an older version stay behind
 Type: filesandordirs; Name: "{app}\_internal"
+; Test builds before 1.0.2 had a single console program with this name
+Type: files; Name: "{app}\VideoSync.exe"
+
+[UninstallDelete]
+; Settings, logs and the window's browser data (launcher.data_dir)
+Type: filesandordirs; Name: "{localappdata}\Series Sync"
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\{#AppExe}"
+Name: "{group}\{#AppName} (server mode)"; Filename: "{app}\{#ServerExe}"; IconFilename: "{app}\{#ServerExe}"; Comment: "Runs in a console and opens your browser"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\{#AppExe}"; Tasks: desktopicon
 

@@ -1,4 +1,4 @@
-"""Render assets/icon.ico (used for VideoSync.exe) from the same shapes as assets/icon.svg.
+"""Render assets/icon.ico (used for the exe files) from the same shapes as assets/icon.svg.
 Run once after changing the icon:  python tools/make_icon.py   (needs: pip install pillow)"""
 from pathlib import Path
 

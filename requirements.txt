@@ -4,3 +4,4 @@ uvicorn==0.40.0
 pydantic==2.12.5
 jinja2
 numpy
+pywebview

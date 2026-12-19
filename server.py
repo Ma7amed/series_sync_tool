@@ -1,7 +1,7 @@
 
 import uvicorn
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from pathlib import Path
@@ -12,9 +12,10 @@ import json
 import os
 import platform
 import re
+import secrets
 
 # Import existing logic
-from sync_series import SeriesScanner, SyncProcessor
+from sync_series import SeriesScanner, SyncProcessor, NO_WINDOW
 
 # ---------------------------------------------------------------------
 # WSL <-> Windows path translation
@@ -110,7 +111,7 @@ def _windows_home() -> Path | None:
     try:
         out = subprocess.run(
             ["cmd.exe", "/c", "echo %USERPROFILE%"], cwd="/mnt/c",
-            capture_output=True, text=True, timeout=5,
+            capture_output=True, text=True, timeout=5, creationflags=NO_WINDOW,
         ).stdout.strip()
         if out and "%" not in out:
             p = Path(to_internal(out))
@@ -181,6 +182,48 @@ def drives_listing() -> dict:
 app = FastAPI()
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
+# ---------------------------------------------------------------------
+# Set by the launchers (launcher.py / app_window.py)
+# ---------------------------------------------------------------------
+APP_ID = "series-sync"
+# Server mode with --lan: other devices must bring this code (from the printed link) once;
+# it is then kept in a cookie. Requests from this computer itself never need it.
+ACCESS_TOKEN: str | None = None
+# The window app sets this so a second launch can bring the existing window to the front
+focus_handler = None
+_LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+
+
+@app.middleware("http")
+async def require_access_code(request: Request, call_next):
+    if ACCESS_TOKEN is None or (request.client and request.client.host in _LOOPBACK):
+        return await call_next(request)
+    given = request.query_params.get("token")
+    if given is not None and secrets.compare_digest(given, ACCESS_TOKEN):
+        # Remember it and drop it from the address bar
+        resp = RedirectResponse(request.url.remove_query_params("token"), status_code=303)
+        resp.set_cookie("ss_token", ACCESS_TOKEN, httponly=True, samesite="strict")
+        return resp
+    if secrets.compare_digest(request.cookies.get("ss_token", ""), ACCESS_TOKEN):
+        return await call_next(request)
+    return PlainTextResponse("Series Sync: open the link shown in the server window on the computer "
+                             "that runs it (it contains the access code).", status_code=403)
+
+
+@app.get("/api/instance")
+def instance_info():
+    """Lets a second launch recognise a running Series Sync (and not some other program on the port)."""
+    return {"app": APP_ID, "window": focus_handler is not None, "busy": sync_lock.locked()}
+
+
+@app.post("/api/instance/focus")
+def instance_focus(request: Request):
+    if not (request.client and request.client.host in _LOOPBACK):
+        return {"ok": False}
+    if focus_handler is not None:
+        focus_handler()
+    return {"ok": focus_handler is not None}
+
 # Global cancellation event
 cancel_event = threading.Event()
 # Held while a sync job runs
@@ -217,7 +260,8 @@ def _environment() -> dict:
     """ffmpeg version and system, for the status chip in the page header."""
     system = "WSL" if IS_WSL else {"nt": "Windows", "posix": platform.system() or "Linux"}.get(os.name, os.name)
     try:
-        out = subprocess.run(["ffmpeg", "-hide_banner", "-version"], capture_output=True, text=True, timeout=10).stdout
+        out = subprocess.run(["ffmpeg", "-hide_banner", "-version"], capture_output=True, text=True, timeout=10,
+                             creationflags=NO_WINDOW).stdout
         m = re.search(r"ffmpeg version (?:n)?(\d+(?:\.\d+)?)", out)
         return {"ok": True, "label": f"ffmpeg {m.group(1) if m else ''} · {system}".replace("  ", " ")}
     except (OSError, subprocess.SubprocessError):

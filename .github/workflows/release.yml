@@ -1,4 +1,4 @@
-# Builds the Windows app on GitHub's machines: SeriesSync-Setup.exe (installer) and VideoSync.zip (portable).
+# Builds the Windows app on GitHub's machines: SeriesSync-Setup.exe (installer) and SeriesSync-Portable.zip.
 #  - Push a version tag (git tag v1.2.0 && git push origin v1.2.0): builds it and publishes a Release
 #    with both files attached. The README links to the latest ones.
 #  - Run it by hand (Actions tab > Build Windows app > Run workflow): builds it only; the zip is
@@ -47,15 +47,7 @@ jobs:
 
       - name: Check the app starts
         shell: pwsh
-        run: |
-          $p = Start-Process dist\VideoSync\VideoSync.exe -PassThru -WindowStyle Hidden
-          $ok = $false
-          foreach ($i in 1..30) {
-            Start-Sleep 1
-            try { if ((Invoke-WebRequest http://127.0.0.1:8000 -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200) { $ok = $true; break } } catch {}
-          }
-          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-          if (-not $ok) { throw "VideoSync.exe did not answer on port 8000" }
+        run: .\tools\check_build.ps1 -Dir dist\SeriesSync
 
       - name: Build installer
         shell: pwsh
@@ -73,20 +65,14 @@ jobs:
           $log = Join-Path $env:RUNNER_TEMP "setup.log"
           Start-Process dist\SeriesSync-Setup.exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/CURRENTUSER", "/LOG=$log" -Wait
           $dir = Join-Path $env:LOCALAPPDATA "Programs\Series Sync"
-          if (-not (Test-Path "$dir\VideoSync.exe")) { Get-Content $log -Tail 30; throw "Not installed to $dir" }
-          $p = Start-Process "$dir\VideoSync.exe" -PassThru -WindowStyle Hidden
-          $ok = $false
-          foreach ($i in 1..30) {
-            Start-Sleep 1
-            try { if ((Invoke-WebRequest http://127.0.0.1:8000 -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200) { $ok = $true; break } } catch {}
-          }
-          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-          if (-not $ok) { throw "The installed VideoSync.exe did not answer on port 8000" }
+          if (-not (Test-Path "$dir\SeriesSync.exe")) { Get-Content $log -Tail 30; throw "Not installed to $dir" }
+          if (Test-Path "$dir\portable.txt") { throw "The installer must not contain portable.txt" }
+          .\tools\check_build.ps1 -Dir $dir
           Start-Sleep 2
           Start-Process "$dir\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait
           # the uninstaller hands over to a copy of itself in %TEMP%: wait for the files to go
-          foreach ($i in 1..30) { if (-not (Test-Path "$dir\VideoSync.exe")) { break }; Start-Sleep 1 }
-          if (Test-Path "$dir\VideoSync.exe") { throw "Uninstall left VideoSync.exe behind" }
+          foreach ($i in 1..30) { if (-not (Test-Path "$dir\SeriesSync.exe")) { break }; Start-Sleep 1 }
+          if (Test-Path "$dir\SeriesSync.exe") { throw "Uninstall left SeriesSync.exe behind" }
           Write-Host "Installer OK"
 
       - uses: actions/upload-artifact@v7
@@ -95,7 +81,7 @@ jobs:
           name: SeriesSync
           path: |
             dist/SeriesSync-Setup.exe
-            dist/VideoSync.zip
+            dist/SeriesSync-Portable.zip
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/')
@@ -103,5 +89,5 @@ jobs:
         with:
           files: |
             dist/SeriesSync-Setup.exe
-            dist/VideoSync.zip
+            dist/SeriesSync-Portable.zip
           generate_release_notes: true

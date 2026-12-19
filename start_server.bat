@@ -1,5 +1,5 @@
 @echo off
-rem Start the Video Sync web server and open it in the browser.
+rem Start Series Sync in server mode (web server) and open it in the browser.
 rem Close this window (or press Ctrl+C) to stop the server.
 cd /d "%~dp0"
 

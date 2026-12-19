@@ -25,18 +25,22 @@ ALIGN_MODES = ("video", "audio", "smart", "none")
 # How long a lead-in difference must be before we bother correcting it (seconds)
 MIN_OFFSET = 0.15
 
+# ffmpeg/ffprobe are console programs: without this, the window app (no console of its own)
+# would flash a black console window for every call.
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
 
 def _run_text(cmd: list[str]) -> str:
     """Run a command and return stdout+stderr as text (never raises on bad bytes)."""
     proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          text=True, encoding="utf-8", errors="replace")
+                          text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
     return proc.stdout
 
 
 def run_ffprobe(args):
     """Run ffprobe and return stdout as text."""
     cmd = ["ffprobe", "-v", "error"] + args
-    out = subprocess.check_output(cmd, text=True, encoding="utf-8", errors="replace")
+    out = subprocess.check_output(cmd, text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
     return out.strip()
 
 
@@ -414,7 +418,7 @@ class SyncProcessor:
         self.log("Executing ffmpeg...")
         try:
             with tempfile.TemporaryFile() as err:
-                proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=err)
+                proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=err, creationflags=NO_WINDOW)
                 while proc.poll() is None:
                     if self._cancelled():
                         self.log("!!! Cancellation requested. Terminating FFmpeg...")
