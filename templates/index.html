@@ -166,6 +166,7 @@
         .mini i.seg.alt { opacity: .45; }
         .mini i.gap { width: 2px; background: var(--accent); }
         .mini i.gap.cut { background: var(--warn); }
+        .mini i.gap.jump { background: var(--video); }
         .mini-none { color: var(--faint); font-size: 12px; }
 
         /* detail */
@@ -184,6 +185,7 @@
         .track .part em { font-style: normal; font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: var(--audio); white-space: nowrap; }
         .track .silence { position: absolute; top: -4px; bottom: -4px; width: 3px; margin-left: -1.5px; background: var(--accent); border-radius: 2px; }
         .track .silence.cut { background: var(--warn); }
+        .track .silence.jump { background: var(--video); }
         .ruler { position: relative; height: 16px; grid-column: 2; }
         .ruler span { position: absolute; transform: translateX(-50%); font-size: 10.5px; color: var(--faint); font-family: var(--font-mono); white-space: nowrap; }
         .ruler span:first-child { transform: none; }
@@ -195,6 +197,7 @@
         .part-card b { font-family: var(--font-mono); font-size: 13px; }
         .part-card .note { color: var(--accent); font-size: 11.5px; }
         .part-card .note.cut { color: var(--warn); }
+        .part-card .note.jump { color: var(--video); }
 
         /* log */
         .log { border-top: 1px solid var(--line); }
@@ -945,37 +948,52 @@
         // A segment's offset d: picture at time t plays the sound from (output) time t + d.
         // Where d drops between parts, the sound file's ad break is shorter -> silence was added;
         // where it rises, the sound file has extra material there -> that sound was skipped.
+        // A drop bigger than the previous part means the scenes are in a different order: the sound
+        // jumps back to material not played yet, no silence (same rule as scene_align._overlap_gap).
         function gaps(rep) {
             return rep.segments.map((s, i) => i ? rep.segments[i - 1].offset - s.offset : 0);
         }
+        function gapKinds(rep) {
+            return gaps(rep).map((x, i) => {
+                if (Math.abs(x) < 0.04) return '';
+                if (x < 0) return 'skip';
+                const p = rep.segments[i - 1];
+                return x < p.end - p.start ? 'silence' : 'jump';
+            });
+        }
+        const KIND_CLASS = { silence: '', skip: ' cut', jump: ' jump' };
         function miniMap(rep) {
             if (!rep) return '<span class="mini-none">—</span>';
-            const D = rep.duration, g = gaps(rep);
+            const D = rep.duration, k = gapKinds(rep);
             const tip = rep.segments.map(s => `${fmtTime(s.start)}–${fmtTime(s.end)}  ${fmtShift(s.offset)}`).join('\n');
             return `<div class="mini" title="${esc(tip)}">` +
                 rep.segments.map((s, i) => `<i class="seg${i % 2 ? ' alt' : ''}" style="left:${s.start / D * 100}%;width:${(s.end - s.start) / D * 100}%"></i>`).join('') +
-                rep.segments.map((s, i) => Math.abs(g[i]) >= 0.04 ? `<i class="gap${g[i] < 0 ? ' cut' : ''}" style="left:${s.start / D * 100}%"></i>` : '').join('') + '</div>';
+                rep.segments.map((s, i) => k[i] ? `<i class="gap${KIND_CLASS[k[i]]}" style="left:${s.start / D * 100}%"></i>` : '').join('') + '</div>';
         }
         function bigMap(rep) {
-            const D = rep.duration, g = gaps(rep);
+            const D = rep.duration, g = gaps(rep), k = gapKinds(rep);
             const step = D > 5400 ? 900 : D > 1800 ? 300 : D > 600 ? 120 : 60;
             const ticks = [];
             for (let t = 0; t < D - step * 0.4; t += step) ticks.push(`<span style="left:${t / D * 100}%">${fmtTime(t)}</span>`);
             ticks.push(`<span style="left:100%;transform:translateX(-100%)">${fmtTime(D)}</span>`);
             const parts = rep.segments.map(s => `<div class="part" style="left:calc(${s.start / D * 100}% + 1px);width:calc(${(s.end - s.start) / D * 100}% - 2px)" title="${fmtTime(s.start)}–${fmtTime(s.end)}: sound shifted ${fmtShift(s.offset)}"><em>${fmtShift(s.offset)}</em></div>`).join('');
-            const marks = rep.segments.map((s, i) => Math.abs(g[i]) >= 0.04
-                ? `<div class="silence${g[i] < 0 ? ' cut' : ''}" style="left:${s.start / D * 100}%" title="${g[i] > 0 ? `${g[i].toFixed(2)} s of silence added` : `${(-g[i]).toFixed(2)} s of sound skipped`} at ${fmtTime(s.start)}"></div>` : '').join('');
+            const markTitle = (i) => k[i] === 'silence' ? `${g[i].toFixed(2)} s of silence added`
+                : k[i] === 'skip' ? `${(-g[i]).toFixed(2)} s of sound skipped` : `Sound jumps back ${g[i].toFixed(2)} s (scenes in a different order)`;
+            const marks = rep.segments.map((s, i) => k[i]
+                ? `<div class="silence${KIND_CLASS[k[i]]}" style="left:${s.start / D * 100}%" title="${markTitle(i)} at ${fmtTime(s.start)}"></div>` : '').join('');
             const cards = rep.segments.length < 2 ? '' : '<div class="parts-list">' + rep.segments.map((s, i) => {
                 const note = i === 0 ? '<span class="hint">Start of episode</span>'
-                    : g[i] >= 0.04 ? `<span class="note">Ad break ${g[i].toFixed(2)} s shorter in the sound file: silence added</span>`
-                    : g[i] <= -0.04 ? `<span class="note cut">Sound file has ${(-g[i]).toFixed(2)} s more here: skipped</span>`
+                    : k[i] === 'silence' ? `<span class="note">Ad break ${g[i].toFixed(2)} s shorter in the sound file: silence added</span>`
+                    : k[i] === 'jump' ? `<span class="note jump">Scenes in a different order: sound jumps back ${g[i].toFixed(2)} s</span>`
+                    : k[i] === 'skip' ? `<span class="note cut">Sound file has ${(-g[i]).toFixed(2)} s more here: skipped</span>`
                     : '<span class="hint">Same timing as before</span>';
                 return `<div class="part-card"><span class="mono">Part ${i + 1} · ${fmtTime(s.start)} – ${fmtTime(s.end)}</span><b>${fmtShift(s.offset)}</b>${note}</div>`;
             }).join('') + '</div>';
-            const added = g.filter(x => x >= 0.04).length, skipped = g.filter(x => x <= -0.04).length;
+            const added = k.includes('silence'), skipped = k.includes('skip'), jumped = k.includes('jump');
             const legend = `<div class="legend"><span><i style="background:var(--audio)"></i>Sound shift in each part</span>` +
                 (added ? `<span><i style="background:var(--accent)"></i>Silence added at an ad break</span>` : '') +
-                (skipped ? `<span><i style="background:var(--warn)"></i>Extra sound skipped</span>` : '') + '</div>';
+                (skipped ? `<span><i style="background:var(--warn)"></i>Extra sound skipped</span>` : '') +
+                (jumped ? `<span><i style="background:var(--video)"></i>Scenes in a different order</span>` : '') + '</div>';
             return `<div class="detail-grid">
                 <div class="map">
                     <div class="lbl"><span class="lane v">V</span>Picture</div><div class="track v"></div>
@@ -984,10 +1002,10 @@
                 </div>${legend}${cards}</div>`;
         }
         function reportFacts(rep) {
-            const g = gaps(rep);
+            const g = gaps(rep), k = gapKinds(rep);
             return {
-                breaks: g.filter(x => Math.abs(x) >= 0.04).length,
-                silence: g.filter(x => x > 0).reduce((a, b) => a + b, 0),
+                breaks: k.filter(Boolean).length,
+                silence: g.filter((x, i) => k[i] === 'silence').reduce((a, b) => a + b, 0),
                 speed: rep.tempo !== 1 ? '×' + rep.tempo.toFixed(3) : 'none',
                 score: rep.segments.some(s => s.score != null) ? Math.min(...rep.segments.map(s => s.score ?? 1)).toFixed(2) : null,
             };
