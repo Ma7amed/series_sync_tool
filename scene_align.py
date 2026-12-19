@@ -181,14 +181,28 @@ def _consistency(na, va, nb, vb, idx, k):
     return np.where(va[idx], content, black)
 
 
-def _best_cut(na, va, nb, vb, lo, hi, d1, d2, fps):
+def _overlap_gap(d1, d2, seg1_len):
+    """Silence (seconds) plan_pieces inserts when switching from offset d1 to d2: only when the
+    next segment would re-play audio the previous one just played (its gap is a little shorter in
+    the audio source). A bigger jump back lands before that audio: the scenes are in a different
+    order and the audio there has not been played yet, so no silence is needed."""
+    back = d1 - d2
+    return back if 0 < back < seg1_len else 0.0
+
+
+def _best_cut(na, va, nb, vb, lo, hi, d1, d2, fps, seg1_len):
     """
     Where to switch from offset d1 to d2 between video frames lo..hi.
     If the audio source's gap is shorter (d2 < d1) we insert silence of (d1-d2) right after the
     cut, so the cut must sit where the video is black long enough. Maximises total evidence.
     """
     k1, k2 = int(round(d1 * fps)), int(round(d2 * fps))
-    gap = max(0, k1 - k2)
+    gap = int(round(_overlap_gap(d1, d2, seg1_len) * fps))
+    if hi - lo < gap + 1:  # the silence is longer than the search range: widen it
+        hi = min(len(na), lo + gap + int(2 * fps))
+        gap = min(gap, hi - lo)
+    if hi <= lo:
+        return lo / fps
     idx = np.arange(lo, hi)
     c1 = _consistency(na, va, nb, vb, idx, k1)
     c2 = _consistency(na, va, nb, vb, idx, k2)
@@ -257,7 +271,8 @@ def analyze_fingerprints(fa, fb, fps=FP_FPS, log=print, cancel_event=None):
         lo = max(s1["lo"], s1["hi"] - win_f - hop_f)
         hi = min(len(fa), max(s2["lo"] + win_f + hop_f, lo + 1))
         lo, hi = max(0, lo - hop_f), min(len(fa), hi + hop_f)
-        cuts.append(_best_cut(na, va, nb, vb, lo, hi, s1["offset"], s2["offset"], fps))
+        cuts.append(_best_cut(na, va, nb, vb, lo, hi, s1["offset"], s2["offset"], fps,
+                              (s1["hi"] - s1["lo"]) / fps))
 
     bounds = [0.0] + cuts + [total]
     result = []
@@ -313,17 +328,20 @@ def plan_pieces(segments, tempo: float, audio_out_duration: float):
     Turn segments into an ordered list of pieces that together last exactly as long as the video:
       ("audio", src_start, src_duration, out_duration)  - a slice of the audio source
       ("silence", out_duration)
-    Audio is never played twice: when the next segment would re-use audio already played
-    (its gap is shorter in the audio source), silence is inserted instead.
+    Segments may jump back in the audio source (the two releases put scenes in a different
+    order). But when the next segment would re-play audio the previous one just played (its gap
+    is shorter in the audio source), silence is inserted instead.
     """
     pieces = []
-    played_until = 0.0  # audio-source position consumed so far (output time)
+    prev = None  # audio-source interval (output time) the previous segment played
     for seg in segments:
         length = seg["end"] - seg["start"]
         if length <= 0:
             continue
         want_s, want_e = seg["start"] + seg["offset"], seg["end"] + seg["offset"]
-        s = max(want_s, played_until, 0.0)
+        s = max(want_s, 0.0)
+        if prev is not None and prev[0] <= s < prev[1]:
+            s = prev[1]
         e = min(want_e, audio_out_duration)
         if e - s <= 0.001:
             pieces.append(("silence", length))
@@ -333,7 +351,7 @@ def plan_pieces(segments, tempo: float, audio_out_duration: float):
         pieces.append(("audio", s * tempo, (e - s) * tempo, e - s))
         if want_e - e > 0.001:
             pieces.append(("silence", want_e - e))
-        played_until = e
+        prev = (s, e)
     merged = []
     for p in pieces:
         if p[0] == "silence" and merged and merged[-1][0] == "silence":
@@ -344,7 +362,7 @@ def plan_pieces(segments, tempo: float, audio_out_duration: float):
 
 
 def _fmt(t: float) -> str:
-    t = max(0.0, t)
+    t = round(max(0.0, t), 1)  # round first so 59.96 s shows as 01:00.0, not 00:60.0
     return f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:04.1f}" if t >= 3600 \
         else f"{int(t // 60):02d}:{t % 60:04.1f}"
 
@@ -355,8 +373,14 @@ def describe(segments, pieces):
     for i, s in enumerate(segments):
         change = ""
         if i:
-            delta = s["offset"] - segments[i - 1]["offset"]
-            change = (f"  <- audio source gap {abs(delta):.2f}s {'longer: cut' if delta > 0 else 'shorter: silence added'}")
+            p = segments[i - 1]
+            delta = s["offset"] - p["offset"]
+            if delta > 0:
+                change = f"  <- audio source has {delta:.2f}s more here: skipped"
+            elif _overlap_gap(p["offset"], s["offset"], p["end"] - p["start"]):
+                change = f"  <- audio source gap {-delta:.2f}s shorter: silence added"
+            else:
+                change = f"  <- scene order differs: audio jumps back {-delta:.2f}s"
         lines.append(f"  {_fmt(s['start'])} - {_fmt(s['end'])}  offset {s['offset']:+.2f}s  "
                      f"(match {s['score']:.2f}){change}")
     added = sum(p[1] for p in pieces if p[0] == "silence")
