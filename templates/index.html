@@ -962,6 +962,7 @@
         function load(k) { try { return localStorage.getItem('ss:' + k); } catch { return null; } }
         function restoreSettings() {
             SAVED_FIELDS.forEach(id => { const v = load(id); if (v) $(id).value = v; });
+            $('singleOutName').dataset.auto = load('singleOutNameAuto') === '0' ? '0' : '1';
             ['alignMode', 'singleAlignMode'].forEach(name => {
                 const v = load(name), el = v && document.querySelector(`input[name="${name}"][value="${v}"]`);
                 if (el) el.checked = true;
@@ -1283,9 +1284,11 @@
                 name.value = baseName(v).replace(/\.[^.]+$/, '') + '.mp4';
                 name.dataset.auto = '1';
                 store('singleOutName', name.value);
+                store('singleOutNameAuto', '1');
             }
         });
-        $('singleOutName').addEventListener('input', () => { $('singleOutName').dataset.auto = '0'; });
+        // A name typed by hand is kept; a name made from the video follows the next video picked
+        $('singleOutName').addEventListener('input', () => { $('singleOutName').dataset.auto = '0'; store('singleOutNameAuto', '0'); });
 
         function renderSingle(state, report, status, took) {
             const chipEl = $('singleChip'), res = $('singleResult');
