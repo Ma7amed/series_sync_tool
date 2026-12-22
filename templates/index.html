@@ -9,6 +9,9 @@
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23151A22'/%3E%3Crect x='12' y='20' width='40' height='10' rx='3' fill='%237AA7FF'/%3E%3Crect x='20' y='34' width='32' height='10' rx='3' fill='%23C29BFF'/%3E%3C/svg%3E">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
+    <!-- a theme picked with the top-right button wins over the Windows setting; set before the
+         styles so the page never flashes the other theme -->
+    <script>try { const t = localStorage.getItem('ss:theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch { }</script>
     <style>
         /* An editing-suite workbench: settings on the left, the episode queue in the middle,
            and the sync map (picture lane over sound lane, shift per part) as the result view. */
@@ -69,6 +72,11 @@
         .env { margin-left: auto; display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; }
         .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
         .dot.bad { background: var(--err); box-shadow: 0 0 0 3px var(--err-soft); }
+        /* Auto (follow Windows) -> Light -> Dark */
+        .theme-btn { width: 32px; height: 32px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 8px;
+            background: var(--panel); color: var(--muted); cursor: pointer; padding: 0; }
+        .theme-btn:hover { color: var(--fg); border-color: var(--line-2); }
+        .theme-btn svg { width: 16px; height: 16px; }
 
         /* shell */
         :root { --rail-w: clamp(300px, 26vw, 400px); }
@@ -196,6 +204,18 @@
         .track .silence.cut, .track .silence.jump { width: 3px; margin-left: -1.5px; box-shadow: none; }
         .track .silence.cut { background: var(--warn); }
         .track .silence.jump { background: var(--video); }
+        /* seconds of each silence / skip / jump, in a row under the sound lane, a tick pointing up
+           to the mark; a label that would overlap the one before drops to a second row (fitTags) */
+        .tags { position: relative; grid-column: 2; height: 22px; margin-top: -4px; }
+        .tags.two { height: 40px; }
+        .mark-tag { position: absolute; top: 6px; transform: translateX(-50%); font-family: var(--font-mono); font-size: 10.5px; font-weight: 600;
+            white-space: nowrap; padding: 0 5px; border-radius: 3px; line-height: 15px; }
+        .mark-tag::before { content: ""; position: absolute; left: 50%; top: -6px; width: 1px; height: 6px; background: currentColor; }
+        .mark-tag.lower { top: 24px; }
+        .mark-tag.lower::before { top: -24px; height: 24px; opacity: .6; }
+        .mark-tag.silence { color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+        .mark-tag.cut { color: var(--warn); background: var(--warn-soft); box-shadow: inset 0 0 0 1px var(--warn); }
+        .mark-tag.jump { color: var(--video); background: var(--video-soft); box-shadow: inset 0 0 0 1px var(--video); }
         .ruler { position: relative; height: 16px; grid-column: 2; }
         .ruler span { position: absolute; transform: translateX(-50%); font-size: 10.5px; color: var(--faint); font-family: var(--font-mono); white-space: nowrap; }
         .ruler span:first-child { transform: none; }
@@ -344,6 +364,7 @@
         <div class="env" title="{{ 'ffmpeg runs the conversion' if env.ok else 'Install ffmpeg and restart the server' }}">
             <span class="dot{{ '' if env.ok else ' bad' }}"></span><span>{{ env.label }}</span>
         </div>
+        <button id="themeBtn" class="theme-btn" onclick="cycleTheme()"></button>
     </header>
 
     <!-- ================= WHOLE SEASON ================= -->
@@ -960,6 +981,27 @@
         const SAVED_FIELDS = ['videoDir', 'audioDir', 'outDir', 'seriesName', 'singleVideoFile', 'singleAudioFile', 'singleOutDir', 'singleOutName'];
         function store(k, v) { try { localStorage.setItem('ss:' + k, v); } catch { } }
         function load(k) { try { return localStorage.getItem('ss:' + k); } catch { return null; } }
+
+        // --- Theme: Auto follows Windows; Light / Dark are fixed and remembered ---
+        const THEMES = {
+            auto: { next: 'light', label: 'Theme: Auto (follows Windows)',
+                svg: '<circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/>' },
+            light: { next: 'dark', label: 'Theme: Light',
+                svg: '<circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' },
+            dark: { next: 'auto', label: 'Theme: Dark',
+                svg: '<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>' },
+        };
+        function applyTheme(t) {
+            if (!THEMES[t]) t = 'auto';
+            if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+            const b = $('themeBtn'), th = THEMES[t];
+            b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${th.svg}</svg>`;
+            b.title = `${th.label}. Click for ${THEMES[th.next].label.slice(7).replace(' (follows Windows)', '')}`;
+            b.setAttribute('aria-label', th.label);
+            b.dataset.theme = t;
+        }
+        function cycleTheme() { const t = THEMES[$('themeBtn').dataset.theme].next; store('theme', t); applyTheme(t); }
+        applyTheme(load('theme'));
         function restoreSettings() {
             SAVED_FIELDS.forEach(id => { const v = load(id); if (v) $(id).value = v; });
             $('singleOutName').dataset.auto = load('singleOutNameAuto') === '0' ? '0' : '1';
@@ -1042,6 +1084,12 @@
             const silenceWidth = (s, i) => k[i] === 'silence' ? `;width:${Math.min(g[i], s.end - s.start) / D * 100}%` : '';
             const marks = rep.segments.map((s, i) => k[i]
                 ? `<div class="silence${KIND_CLASS[k[i]]}" style="left:${s.start / D * 100}%${silenceWidth(s, i)}" title="${markTitle(i)} at ${fmtTime(s.start)}"></div>` : '').join('');
+            // the seconds under each mark: silence "+12.0 s" (centred on its block), skip "−46.0 s", jump "↶ 450.0 s"
+            const fmtSec = x => x < 10 ? x.toFixed(2) + ' s' : x.toFixed(1) + ' s';
+            const tagText = i => k[i] === 'skip' ? '−' + fmtSec(-g[i]) : k[i] === 'jump' ? '↶ ' + fmtSec(g[i]) : '+' + fmtSec(g[i]);
+            const tagAt = (s, i) => k[i] === 'silence' ? s.start + Math.min(g[i], s.end - s.start) / 2 : s.start;
+            const tags = rep.segments.map((s, i) => k[i]
+                ? `<span class="mark-tag${KIND_CLASS[k[i]] || ' silence'}" style="left:${tagAt(s, i) / D * 100}%" title="${markTitle(i)} at ${fmtTime(s.start)}">${tagText(i)}</span>` : '').join('');
             const cards = rep.segments.length < 2 ? '' : '<div class="parts-list">' + rep.segments.map((s, i) => {
                 const note = i === 0 ? '<span class="hint">Start of episode</span>'
                     : k[i] === 'silence' ? `<span class="note">Ad break ${g[i].toFixed(2)} s shorter in the sound file: silence added</span>`
@@ -1059,9 +1107,31 @@
                 <div class="map">
                     <div class="lbl"><span class="lane v">V</span>Picture</div><div class="track v"></div>
                     <div class="lbl"><span class="lane a">A</span>Sound</div><div class="track">${parts}${marks}</div>
-                    <div class="ruler">${ticks.join('')}</div>
+                    ${tags ? `<div class="tags">${tags}</div>` : ''}<div class="ruler">${ticks.join('')}</div>
                 </div>${legend}${cards}</div>`;
         }
+        // Keep the seconds labels inside the row and off each other: clamp at both ends, and drop a
+        // label that would overlap the one before to a second row. Runs whenever a row appears or
+        // changes width, and again once the fonts have loaded (label widths change).
+        function fitTags(row) {
+            row.classList.remove('two');
+            const W = row.clientWidth;
+            if (!W) return;
+            let lastRight = -Infinity;
+            row.querySelectorAll('.mark-tag').forEach(t => {
+                t.classList.remove('lower'); t.style.transform = '';
+                const w = t.offsetWidth, c = t.offsetLeft; // offsetLeft ignores the transform: the mark's spot
+                const left = Math.min(Math.max(c - w / 2, 0), W - w);
+                t.style.transform = `translateX(${left - c}px)`;
+                if (left < lastRight + 4) { t.classList.add('lower'); row.classList.add('two'); }
+                else lastRight = left + w;
+            });
+        }
+        const tagRows = new ResizeObserver(entries => entries.forEach(e => e.target.isConnected ? fitTags(e.target) : tagRows.unobserve(e.target)));
+        new MutationObserver(() => document.querySelectorAll('.tags:not([data-fit])').forEach(r => { r.dataset.fit = '1'; tagRows.observe(r); }))
+            .observe(document.body, { childList: true, subtree: true });
+        document.fonts.ready.then(() => document.querySelectorAll('.tags').forEach(fitTags));
+
         function reportFacts(rep) {
             const g = gaps(rep), k = gapKinds(rep);
             return {
