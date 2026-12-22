@@ -11,5 +11,9 @@ if not exist "%PY%" (
     exit /b 1
 )
 
-"%PY%" launcher.py
-if errorlevel 1 pause
+rem Hand this window over to Python and end the batch file: with cmd no longer waiting, Ctrl+C
+rem just stops the server and the window closes, without "Terminate batch job (Y/N)?".
+rem On an error the launcher waits for Enter first, so the message stays readable.
+set "SERIES_SYNC_PAUSE_ON_ERROR=1"
+start "" /b "%PY%" launcher.py %*
+exit /b 0

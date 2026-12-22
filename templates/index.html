@@ -18,7 +18,7 @@
         :root {
             --bg: #0E1117; --panel: #151A22; --panel-2: #1B212B; --line: #29313E; --line-2: #343E4E;
             --fg: #E7EAF0; --muted: #8B94A5; --faint: #5D6676;
-            --accent: #F2A93B; --accent-ink: #1B1204; --accent-soft: rgba(242,169,59,.14);
+            --accent: #F2A93B; --accent-ink: #1B1204; --accent-soft: rgba(242,169,59,.14); --silence: var(--accent); --silence-soft: var(--accent-soft);
             --video: #7AA7FF; --audio: #C29BFF; --video-soft: rgba(122,167,255,.16); --audio-soft: rgba(194,155,255,.16);
             --ok: #6FCF97; --ok-soft: rgba(111,207,151,.14); --warn: #F0905D; --warn-soft: rgba(240,144,93,.14);
             --err: #F06A7E; --err-soft: rgba(240,106,126,.14);
@@ -30,7 +30,7 @@
         @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) {
             --bg: #F3F4F7; --panel: #FFFFFF; --panel-2: #F0F2F6; --line: #DADEE6; --line-2: #C8CEDA;
             --fg: #171B23; --muted: #5B6474; --faint: #8A92A1;
-            --accent: #B56A00; --accent-ink: #FFFFFF; --accent-soft: rgba(181,106,0,.10);
+            --accent: #B56A00; --accent-ink: #FFFFFF; --accent-soft: rgba(181,106,0,.10); --silence: #9A7B00; --silence-soft: rgba(154,123,0,.12);
             --video: #2F62D9; --audio: #7A4CD6; --video-soft: rgba(47,98,217,.10); --audio-soft: rgba(122,76,214,.10);
             --ok: #1C8A4C; --ok-soft: rgba(28,138,76,.10); --warn: #C0541E; --warn-soft: rgba(192,84,30,.10);
             --err: #C6283F; --err-soft: rgba(198,40,63,.09); --shadow: 0 24px 60px rgba(20,30,50,.25);
@@ -39,7 +39,7 @@
         :root[data-theme="light"] {
             --bg: #F3F4F7; --panel: #FFFFFF; --panel-2: #F0F2F6; --line: #DADEE6; --line-2: #C8CEDA;
             --fg: #171B23; --muted: #5B6474; --faint: #8A92A1;
-            --accent: #B56A00; --accent-ink: #FFFFFF; --accent-soft: rgba(181,106,0,.10);
+            --accent: #B56A00; --accent-ink: #FFFFFF; --accent-soft: rgba(181,106,0,.10); --silence: #9A7B00; --silence-soft: rgba(154,123,0,.12);
             --video: #2F62D9; --audio: #7A4CD6; --video-soft: rgba(47,98,217,.10); --audio-soft: rgba(122,76,214,.10);
             --ok: #1C8A4C; --ok-soft: rgba(28,138,76,.10); --warn: #C0541E; --warn-soft: rgba(192,84,30,.10);
             --err: #C6283F; --err-soft: rgba(198,40,63,.09); --shadow: 0 24px 60px rgba(20,30,50,.25);
@@ -145,7 +145,7 @@
         .actions { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
         .progress { padding: 12px 16px; border-bottom: 1px solid var(--line); display: grid; gap: 8px; background: var(--accent-soft); }
         .progress-row { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; flex-wrap: wrap; }
-        .bar { height: 5px; background: var(--line); border-radius: 999px; overflow: hidden; }
+        .bar { height: 5px; background: color-mix(in srgb, var(--accent) 22%, transparent); border-radius: 999px; overflow: hidden; }
         .bar i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .3s; }
         .table-wrap { overflow-x: auto; }
         table { width: 100%; border-collapse: collapse; min-width: 720px; table-layout: fixed; }
@@ -178,7 +178,7 @@
         .mini { position: relative; height: 14px; width: 100%; max-width: 150px; border-radius: 2px; background: var(--audio-soft); box-shadow: inset 0 0 0 1px var(--audio); overflow: hidden; }
         .mini i { position: absolute; top: 0; bottom: 0; }
         .mini i.gap { width: 2px; margin-left: -1px; z-index: 1; }
-        .mini i.gap.silence { margin-left: 0; min-width: 2px; background: repeating-linear-gradient(135deg, var(--accent) 0 2px, var(--accent-soft) 2px 4px); }
+        .mini i.gap.silence { margin-left: 0; min-width: 2px; background: repeating-linear-gradient(135deg, var(--silence) 0 2px, var(--silence-soft) 2px 4px); }
         .mini i.gap.cut { background: var(--warn); }
         .mini i.gap.jump { background: var(--video); }
         .mini-none { color: var(--faint); font-size: 12px; }
@@ -200,7 +200,7 @@
         /* where the parts join: added silence is a block as long as the silence; a skip or a jump
            is an instant, a thin line. All stay inside the sound lane. */
         .track .silence { position: absolute; top: 0; bottom: 0; min-width: 3px; z-index: 1; border-radius: 2px;
-            background: repeating-linear-gradient(135deg, var(--accent) 0 2px, var(--accent-soft) 2px 5px); box-shadow: inset 0 0 0 1px var(--accent); }
+            background: repeating-linear-gradient(135deg, var(--silence) 0 2px, var(--silence-soft) 2px 5px); box-shadow: inset 0 0 0 1px var(--silence); }
         .track .silence.cut, .track .silence.jump { width: 3px; margin-left: -1.5px; box-shadow: none; }
         .track .silence.cut { background: var(--warn); }
         .track .silence.jump { background: var(--video); }
@@ -213,7 +213,7 @@
         .mark-tag::before { content: ""; position: absolute; left: 50%; top: -6px; width: 1px; height: 6px; background: currentColor; }
         .mark-tag.lower { top: 24px; }
         .mark-tag.lower::before { top: -24px; height: 24px; opacity: .6; }
-        .mark-tag.silence { color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+        .mark-tag.silence { color: var(--silence); background: var(--silence-soft); box-shadow: inset 0 0 0 1px var(--silence); }
         .mark-tag.cut { color: var(--warn); background: var(--warn-soft); box-shadow: inset 0 0 0 1px var(--warn); }
         .mark-tag.jump { color: var(--video); background: var(--video-soft); box-shadow: inset 0 0 0 1px var(--video); }
         .ruler { position: relative; height: 16px; grid-column: 2; }
@@ -225,7 +225,7 @@
         .part-card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--panel); font-size: 12px; display: grid; gap: 2px; align-content: start; }
         .part-card .mono { font-size: 11.5px; color: var(--muted); }
         .part-card b { font-family: var(--font-mono); font-size: 13px; }
-        .part-card .note { color: var(--accent); font-size: 11.5px; }
+        .part-card .note { color: var(--silence); font-size: 11.5px; }
         .part-card .note.cut { color: var(--warn); }
         .part-card .note.jump { color: var(--video); }
 
@@ -1100,7 +1100,7 @@
             }).join('') + '</div>';
             const added = k.includes('silence'), skipped = k.includes('skip'), jumped = k.includes('jump');
             const legend = `<div class="legend"><span><i style="background:var(--audio)"></i>Sound shift in each part</span>` +
-                (added ? `<span><i style="background:repeating-linear-gradient(135deg, var(--accent) 0 2px, var(--accent-soft) 2px 4px);box-shadow:inset 0 0 0 1px var(--accent)"></i>Silence added</span>` : '') +
+                (added ? `<span><i style="background:repeating-linear-gradient(135deg, var(--silence) 0 2px, var(--silence-soft) 2px 4px);box-shadow:inset 0 0 0 1px var(--silence)"></i>Silence added</span>` : '') +
                 (skipped ? `<span><i style="background:var(--warn)"></i>Extra sound skipped</span>` : '') +
                 (jumped ? `<span><i style="background:var(--video)"></i>Scenes in a different order</span>` : '') + '</div>';
             return `<div class="detail-grid">

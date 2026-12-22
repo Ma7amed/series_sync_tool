@@ -267,5 +267,36 @@ def main():
         unregister_instance()
 
 
+def main_keeping_errors_on_screen():
+    """start_server.bat hands its console to this process and exits (so Ctrl+C doesn't end with
+    cmd's "Terminate batch job (Y/N)?"). The console window closes when this process ends, so on
+    an error wait for Enter first, or the message would vanish with the window."""
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
+    except SystemExit as e:
+        if e.code in (0, None):
+            raise
+        print(e.code if isinstance(e.code, str) else f"Stopped with exit code {e.code}.", file=sys.stderr)
+        _wait_for_enter()
+        sys.exit(1)
+    except BaseException:
+        import traceback
+        traceback.print_exc()
+        _wait_for_enter()
+        sys.exit(1)
+
+
+def _wait_for_enter():
+    try:
+        input("\nPress Enter to close this window.")
+    except (EOFError, KeyboardInterrupt):
+        pass
+
+
 if __name__ == "__main__":
-    main()
+    if os.environ.get("SERIES_SYNC_PAUSE_ON_ERROR") == "1":
+        main_keeping_errors_on_screen()
+    else:
+        main()
