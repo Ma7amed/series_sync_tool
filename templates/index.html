@@ -205,17 +205,17 @@
         .track .silence.cut { background: var(--warn); }
         .track .silence.jump { background: var(--video); }
         /* seconds of each silence / skip / jump, in a row under the sound lane, a tick pointing up
-           to the mark; a label that would overlap the one before drops to a second row (fitTags) */
-        .tags { position: relative; grid-column: 2; height: 22px; margin-top: -4px; }
-        .tags.two { height: 40px; }
+           to the mark; fitTags puts each label in the first row where it fits and sets the rows' height.
+           Labels are opaque (tint over the panel colour) so a tick from a lower row passes behind them. */
+        .tags { position: relative; grid-column: 2; height: 22px; margin-top: -4px; --tag-base: var(--panel); }
+        tr.detail .tags { --tag-base: var(--panel-2); }
         .mark-tag { position: absolute; top: 6px; transform: translateX(-50%); font-family: var(--font-mono); font-size: 10.5px; font-weight: 600;
-            white-space: nowrap; padding: 0 5px; border-radius: 3px; line-height: 15px; }
-        .mark-tag::before { content: ""; position: absolute; left: 50%; top: -6px; width: 1px; height: 6px; background: currentColor; }
-        .mark-tag.lower { top: 24px; }
-        .mark-tag.lower::before { top: -24px; height: 24px; opacity: .6; }
-        .mark-tag.silence { color: var(--silence); background: var(--silence-soft); box-shadow: inset 0 0 0 1px var(--silence); }
-        .mark-tag.cut { color: var(--warn); background: var(--warn-soft); box-shadow: inset 0 0 0 1px var(--warn); }
-        .mark-tag.jump { color: var(--video); background: var(--video-soft); box-shadow: inset 0 0 0 1px var(--video); }
+            white-space: nowrap; padding: 0 5px; border-radius: 3px; line-height: 15px; background-color: var(--tag-base); }
+        .mark-tag::before { content: ""; position: absolute; left: var(--tick-x, 50%); top: calc(-1 * var(--tick, 6px)); width: 1px; height: var(--tick, 6px); background: currentColor; }
+        .mark-tag.deeper::before { opacity: .6; }
+        .mark-tag.silence { color: var(--silence); background-image: linear-gradient(var(--silence-soft), var(--silence-soft)); box-shadow: inset 0 0 0 1px var(--silence); }
+        .mark-tag.cut { color: var(--warn); background-image: linear-gradient(var(--warn-soft), var(--warn-soft)); box-shadow: inset 0 0 0 1px var(--warn); }
+        .mark-tag.jump { color: var(--video); background-image: linear-gradient(var(--video-soft), var(--video-soft)); box-shadow: inset 0 0 0 1px var(--video); }
         .ruler { position: relative; height: 16px; grid-column: 2; }
         .ruler span { position: absolute; transform: translateX(-50%); font-size: 10.5px; color: var(--faint); font-family: var(--font-mono); white-space: nowrap; }
         .ruler span:first-child { transform: none; }
@@ -1110,22 +1110,30 @@
                     ${tags ? `<div class="tags">${tags}</div>` : ''}<div class="ruler">${ticks.join('')}</div>
                 </div>${legend}${cards}</div>`;
         }
-        // Keep the seconds labels inside the row and off each other: clamp at both ends, and drop a
-        // label that would overlap the one before to a second row. Runs whenever a row appears or
-        // changes width, and again once the fonts have loaded (label widths change).
-        function fitTags(row) {
-            row.classList.remove('two');
-            const W = row.clientWidth;
+        // Keep the seconds labels inside the area and off each other: clamp at both ends, and put each
+        // label in the first row (top first) where it clears the label before it, adding rows as
+        // needed; a lower label's tick runs up behind the rows above. Runs whenever the area appears
+        // or changes width, and again once the fonts have loaded (label widths change).
+        const TAG_ROW = 18;
+        function fitTags(area) {
+            const W = area.clientWidth;
             if (!W) return;
-            let lastRight = -Infinity;
-            row.querySelectorAll('.mark-tag').forEach(t => {
-                t.classList.remove('lower'); t.style.transform = '';
+            const rowRight = []; // right edge of the last label in each row
+            area.querySelectorAll('.mark-tag').forEach(t => {
+                t.style.transform = ''; t.style.top = '';
                 const w = t.offsetWidth, c = t.offsetLeft; // offsetLeft ignores the transform: the mark's spot
                 const left = Math.min(Math.max(c - w / 2, 0), W - w);
+                let r = rowRight.findIndex(x => left >= x + 4);
+                if (r < 0) r = rowRight.push(0) - 1;
+                rowRight[r] = left + w;
                 t.style.transform = `translateX(${left - c}px)`;
-                if (left < lastRight + 4) { t.classList.add('lower'); row.classList.add('two'); }
-                else lastRight = left + w;
+                t.style.top = 6 + r * TAG_ROW + 'px';
+                t.style.zIndex = 100 - r; // upper labels cover the ticks of lower ones
+                t.style.setProperty('--tick', 6 + r * TAG_ROW + 'px');
+                t.style.setProperty('--tick-x', Math.round(c - left) + 'px'); // the tick stays on the mark when the label is clamped
+                t.classList.toggle('deeper', r > 0);
             });
+            area.style.height = 22 + Math.max(0, rowRight.length - 1) * TAG_ROW + 'px';
         }
         const tagRows = new ResizeObserver(entries => entries.forEach(e => e.target.isConnected ? fitTags(e.target) : tagRows.unobserve(e.target)));
         new MutationObserver(() => document.querySelectorAll('.tags:not([data-fit])').forEach(r => { r.dataset.fit = '1'; tagRows.observe(r); }))
